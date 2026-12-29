@@ -52,6 +52,8 @@ _CATEGORY_RULES: list[tuple[str, str, tuple[str, ...], SeverityLevel]] = [
             "నిల్వ నీరు",
             "నిల్వ ఉన్న నీరు",
             "నీరు నిలిచి",
+            "నీళ్లు నిలిచి",
+            "నీళ్ళు నిలిచి",
             "దోమ",
         ),
         "high",
