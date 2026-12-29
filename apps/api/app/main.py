@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -28,7 +29,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         logger.info(
-            "Starting %s v%s (env=%s, phase=phase-1-foundation)",
+            "Starting %s v%s (env=%s, phase=phase-2-database-foundation)",
             runtime_settings.app_name,
             runtime_settings.app_version,
             runtime_settings.app_env,
@@ -41,8 +42,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=runtime_settings.app_version,
         description=(
             "Voice-first autonomous urban-rural governance and community health "
-            "intelligence platform API (Phase 1 Foundation). All future government "
-            "actions require explicit human officer approval."
+            "intelligence platform API (Phase 2 Database & Security Architecture). "
+            "All government actions require explicit human officer approval."
         ),
         lifespan=lifespan,
     )
@@ -82,11 +83,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> JSONResponse:
         logger.warning("Request validation error: %s", exc.errors())
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
                 "error": "validation_error",
                 "message": "Invalid request payload or parameters.",
-                "details": exc.errors(),
+                "details": jsonable_encoder(exc.errors()),
             },
         )
 
@@ -107,7 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health", response_model=HealthResponse, tags=["health"], summary="Root health check")
     async def root_health() -> HealthResponse:
         """Top-level liveness endpoint mirroring /api/v1/health."""
-        return build_health_response(runtime_settings)
+        return await build_health_response(runtime_settings)
 
     app.include_router(api_v1_router, prefix="/api/v1")
 

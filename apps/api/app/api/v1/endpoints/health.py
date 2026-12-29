@@ -5,13 +5,18 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 
 from app.core.config import Settings, get_settings
+from app.core.database import SupabaseClient
 from app.schemas.health import HealthResponse, IntegrationReadiness
 
 router = APIRouter(tags=["health"])
 
 
-def build_health_response(settings: Settings) -> HealthResponse:
-    """Construct the health payload from current runtime settings."""
+async def build_health_response(settings: Settings) -> HealthResponse:
+    """Construct the health payload from current runtime settings and live DB probe."""
+    database_status = "not_configured"
+    if settings.supabase_configured:
+        database_status = await SupabaseClient(settings).check_connectivity()
+
     return HealthResponse(
         status="ok",
         service=settings.app_name,
@@ -22,6 +27,7 @@ def build_health_response(settings: Settings) -> HealthResponse:
             gemini="configured" if settings.gemini_configured else "not_configured",
             sarvam_voice="configured" if settings.sarvam_configured else "not_configured",
             supabase="configured" if settings.supabase_configured else "not_configured",
+            database_status=database_status,
             government_portals="not_integrated",
         ),
     )
@@ -30,4 +36,4 @@ def build_health_response(settings: Settings) -> HealthResponse:
 @router.get("/health", response_model=HealthResponse, summary="Service health check")
 async def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
     """Return service liveness metadata and honest external integration readiness."""
-    return build_health_response(settings)
+    return await build_health_response(settings)

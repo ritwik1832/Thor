@@ -13,14 +13,15 @@ def test_root_health_returns_ok(client: TestClient) -> None:
     data = response.json()
     assert data["status"] == "ok"
     assert data["service"] == "PRAJAVOICE 360 API"
-    assert data["version"] == "0.1.0"
+    assert data["version"] == "0.2.0"
     assert data["environment"] == "test"
-    assert data["phase"] == "phase-1-foundation"
+    assert data["phase"] == "phase-2-database-foundation"
     assert data["human_approval_required"] is True
     assert data["integrations"] == {
         "gemini": "not_configured",
         "sarvam_voice": "not_configured",
         "supabase": "not_configured",
+        "database_status": "not_configured",
         "government_portals": "not_integrated",
     }
 
@@ -30,6 +31,7 @@ def test_api_v1_health_returns_ok(client: TestClient) -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
+    assert data["integrations"]["database_status"] == "not_configured"
     assert data["integrations"]["government_portals"] == "not_integrated"
 
 
@@ -44,6 +46,7 @@ def test_settings_mask_secrets_and_parse_cors() -> None:
         _env_file=None,
         CORS_ORIGINS="http://localhost:3000, https://example.org ",
         gemini_api_key="test-secret-value",
+        supabase_service_role_key="test-service-role-secret",
         sarvam_api_key="   ",
     )
     assert settings.cors_origins == ["http://localhost:3000", "https://example.org"]
@@ -51,3 +54,4 @@ def test_settings_mask_secrets_and_parse_cors() -> None:
     assert settings.sarvam_configured is False
     assert settings.supabase_configured is False
     assert "test-secret-value" not in repr(settings)
+    assert "test-service-role-secret" not in repr(settings)

@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
     app_name: str = "PRAJAVOICE 360 API"
     app_env: Literal["development", "staging", "production", "test"] = "development"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -29,11 +29,18 @@ class Settings(BaseSettings):
         alias="CORS_ORIGINS",
     )
 
-    # Future Phase 2+ integrations — stored as SecretStr so values are masked in logs/repr
+    # Backend-only Supabase configuration (NEVER expose service role key to frontend)
+    supabase_url: str | None = None
+    supabase_publishable_key: str | None = None
+    supabase_service_role_key: SecretStr | None = None
+    supabase_db_url: SecretStr | None = None
+    supabase_evidence_bucket: str = "complaint-evidence"
+    supabase_timeout_seconds: float = Field(default=10.0, gt=0, le=60.0)
+    max_evidence_size_bytes: int = Field(default=10_485_760, gt=0, le=52_428_800)
+
+    # Future Phase 3+ AI & Voice integrations — stored as SecretStr so values are masked
     gemini_api_key: SecretStr | None = None
     sarvam_api_key: SecretStr | None = None
-    supabase_url: str | None = None
-    supabase_service_role_key: SecretStr | None = None
 
     @property
     def cors_origins(self) -> list[str]:
@@ -43,6 +50,10 @@ class Settings(BaseSettings):
     @staticmethod
     def _is_set(secret: SecretStr | None) -> bool:
         return bool(secret and secret.get_secret_value().strip())
+
+    @staticmethod
+    def _is_text_set(value: str | None) -> bool:
+        return bool(value and value.strip())
 
     @property
     def gemini_configured(self) -> bool:
@@ -54,8 +65,15 @@ class Settings(BaseSettings):
 
     @property
     def supabase_configured(self) -> bool:
-        return bool(self.supabase_url and self.supabase_url.strip()) and self._is_set(
+        return self._is_text_set(self.supabase_url) and self._is_set(
             self.supabase_service_role_key
+        )
+
+    @property
+    def supabase_auth_configured(self) -> bool:
+        return self._is_text_set(self.supabase_url) and (
+            self._is_text_set(self.supabase_publishable_key)
+            or self._is_set(self.supabase_service_role_key)
         )
 
 
