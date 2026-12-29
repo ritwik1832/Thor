@@ -1,17 +1,21 @@
 """Environment-driven application configuration using Pydantic Settings."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Resolve apps/api/.env reliably regardless of the current working directory.
+_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
 
 class Settings(BaseSettings):
-    """Typed application settings loaded from environment variables or .env."""
+    """Typed application settings loaded from environment variables or apps/api/.env."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_BACKEND_ENV_FILE,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -38,9 +42,19 @@ class Settings(BaseSettings):
     supabase_timeout_seconds: float = Field(default=10.0, gt=0, le=60.0)
     max_evidence_size_bytes: int = Field(default=10_485_760, gt=0, le=52_428_800)
 
-    # Future Phase 3+ AI & Voice integrations — stored as SecretStr so values are masked
+    # Backend-only Google Gemini configuration
     gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
+
+    # Backend-only Sarvam AI voice configuration
     sarvam_api_key: SecretStr | None = None
+    sarvam_default_language: str = "te-IN"
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_stt_stream_type: str = "fast"
+    sarvam_stt_mode: str = "codemix"
+    sarvam_tts_model: str = "bulbul:v4-flash"
+    sarvam_tts_telugu_speaker: str | None = None
+    sarvam_tts_english_speaker: str | None = None
 
     @property
     def cors_origins(self) -> list[str]:
@@ -62,6 +76,14 @@ class Settings(BaseSettings):
     @property
     def sarvam_configured(self) -> bool:
         return self._is_set(self.sarvam_api_key)
+
+    @property
+    def sarvam_stt_configured(self) -> bool:
+        return self.sarvam_configured and self._is_text_set(self.sarvam_stt_model)
+
+    @property
+    def sarvam_tts_configured(self) -> bool:
+        return self.sarvam_configured and self._is_text_set(self.sarvam_tts_model)
 
     @property
     def supabase_configured(self) -> bool:

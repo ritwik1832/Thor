@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import Link from "next/link";
 import { CheckCircle2, Info, MapPin, Paperclip, ShieldAlert } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
@@ -13,6 +13,7 @@ import type { AreaClassification, Complaint } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-context";
 import { CIVIC_CATEGORY_SLUGS, type CategorySlug } from "@/lib/constants/civic";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { consumeVoiceDraft } from "@/lib/voice/sarvam-voice-client";
 import { cn } from "@/lib/utils";
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
@@ -36,6 +37,22 @@ export default function CitizenReportPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdComplaint, setCreatedComplaint] = useState<Complaint | null>(null);
   const [evidenceStatus, setEvidenceStatus] = useState<string[]>([]);
+  const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
+
+  useEffect(() => {
+    const draft = consumeVoiceDraft();
+    if (!draft) return;
+    const isTelugu = /[\u0C00-\u0C7F]/.test(draft.transcript) || draft.languageCode === "te-IN";
+    const id = window.setTimeout(() => {
+      setVoiceTranscript(draft.transcript);
+      if (isTelugu) {
+        setDescriptionTe(draft.transcript);
+      } else {
+        setDescriptionEn(draft.transcript);
+      }
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   function toggleCategory(slug: CategorySlug) {
     setSelectedCategories((prev) =>
@@ -121,6 +138,7 @@ export default function CitizenReportPage() {
         title_te: descriptionTe.trim() ? descriptionTe.trim().slice(0, 80) : null,
         description_en: descriptionEn.trim() || null,
         description_te: descriptionTe.trim() || null,
+        original_transcript: voiceTranscript,
         original_language:
           descriptionEn.trim() && descriptionTe.trim()
             ? "mixed"

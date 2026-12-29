@@ -1,17 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Info } from "lucide-react";
+import { CheckCircle2, Info, RotateCcw, Square, Volume2, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { VoiceButton } from "@/components/voice/VoiceButton";
 import { VoiceCommandInput } from "@/components/voice/VoiceCommandInput";
 import { VoiceStatus } from "@/components/voice/VoiceStatus";
 import { VoiceTranscript } from "@/components/voice/VoiceTranscript";
+import { useAuth } from "@/lib/auth/auth-context";
 import { useLocale } from "@/lib/i18n/locale-context";
+import {
+  fetchVoiceStatus,
+  LiveVoiceSession,
+  requestVoiceConfirmation,
+  saveVoiceDraft,
+  synthesizeVoiceSpeech,
+} from "@/lib/voice/sarvam-voice-client";
 import { defaultVoiceAdapter } from "@/lib/voice/voice-adapter";
 import { routeVoiceCommand } from "@/lib/voice/voice-command-router";
-import type { VoiceProviderAdapter, VoiceState } from "@/lib/voice/voice-types";
+import type {
+  VoiceInputLanguage,
+  VoiceProviderAdapter,
+  VoiceState,
+  VoiceStatusPayload,
+} from "@/lib/voice/voice-types";
 
 interface VoiceAssistantProps {
   adapter?: VoiceProviderAdapter;
@@ -23,34 +38,220 @@ export function VoiceAssistant({
   compact = false,
 }: VoiceAssistantProps) {
   const router = useRouter();
-  const { locale, setLocale, t } = useLocale();
-  const [voiceState, setVoiceState] = useState<VoiceState>(
-    adapter.isAvailable ? "idle" : "unavailable",
-  );
+  const { setLocale, t } = useLocale();
+  const { accessToken, status: authStatus } = useAuth();
+
+  const sessionRef = useRef<LiveVoiceSession | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+
+  const [backendStatus, setBackendStatus] = useState<VoiceStatusPayload | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceState>("unavailable");
+  const [inputLang, setInputLang] = useState<VoiceInputLanguage>("auto");
+  const [detectedLang, setDetectedLang] = useState<string | null>(null);
+  const [partialTranscript, setPartialTranscript] = useState("");
+  const [editableTranscript, setEditableTranscript] = useState("");
   const [lastInput, setLastInput] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [ttsPrompt, setTtsPrompt] = useState<string | null>(null);
+  const [ttsLang, setTtsLang] = useState<"te-IN" | "en-IN">("en-IN");
+  const [hasAudioBlob, setHasAudioBlob] = useState(false);
+
+  const liveSttAvailable = Boolean(backendStatus?.stt_configured || adapter.isAvailable);
+  const isStreaming =
+    voiceState === "requesting_permission" ||
+    voiceState === "connecting" ||
+    voiceState === "listening" ||
+    voiceState === "processing";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchVoiceStatus(controller.signal)
+      .then((status) => {
+        setBackendStatus(status);
+        setVoiceState(status.stt_configured ? "idle" : "unavailable");
+      })
+      .catch(() => {
+        setBackendStatus(null);
+        setVoiceState(adapter.isAvailable ? "idle" : "unavailable");
+      });
+
+    return () => {
+      controller.abort();
+      sessionRef.current?.cleanup();
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+      }
+    };
+  }, [adapter.isAvailable]);
+
+  function stopAudioPlayback() {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+  }
+
+  async function playConfirmationAudio(text: string, lang: "te-IN" | "en-IN") {
+    if (!accessToken || !backendStatus?.tts_configured) return;
+    const speakerReady =
+      lang === "te-IN"
+        ? backendStatus.telugu_speaker_configured
+        : backendStatus.english_speaker_configured;
+    if (!speakerReady) {
+      setFeedback(
+        `Transcript captured. Set ${
+          lang === "te-IN" ? "SARVAM_TTS_TELUGU_SPEAKER" : "SARVAM_TTS_ENGLISH_SPEAKER"
+        } in apps/api/.env to enable spoken confirmation.`,
+      );
+      return;
+    }
+
+    try {
+      stopAudioPlayback();
+      setVoiceState("speaking");
+      const blob = await synthesizeVoiceSpeech(accessToken, text, lang, 1.0);
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+      }
+      const url = URL.createObjectURL(blob);
+      audioUrlRef.current = url;
+      setHasAudioBlob(true);
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => setVoiceState("transcript_ready");
+      audio.onerror = () => setVoiceState("transcript_ready");
+      await audio.play();
+    } catch (err) {
+      setVoiceState("transcript_ready");
+      setFeedback(err instanceof Error ? err.message : "Could not play confirmation audio.");
+    }
+  }
+
+  async function finalizeUtterance(finalText: string, langHint?: string | null) {
+    const cleaned = finalText.trim();
+    if (!cleaned) return;
+
+    // 1. Check allowlisted navigation / locale commands first
+    const routed = routeVoiceCommand(cleaned);
+    if (routed.matched) {
+      handleCommand(cleaned);
+      return;
+    }
+
+    // 2. Otherwise preserve full transcript for citizen review (never auto-submit!)
+    setPartialTranscript("");
+    setEditableTranscript(cleaned);
+    setDetectedLang(langHint || detectedLang);
+    setVoiceState("transcript_ready");
+
+    const resolvedLang: VoiceInputLanguage =
+      langHint === "te-IN" || langHint === "en-IN" ? langHint : inputLang;
+
+    try {
+      const confirmData = await requestVoiceConfirmation(cleaned, resolvedLang);
+      setTtsPrompt(confirmData.confirmation_text);
+      setTtsLang(confirmData.language_code);
+      setFeedback(confirmData.confirmation_text);
+      await playConfirmationAudio(confirmData.confirmation_text, confirmData.language_code);
+    } catch {
+      const fallback =
+        resolvedLang === "te-IN"
+          ? `మీ ఫిర్యాదును నేను ఇలా విన్నాను: ${cleaned}. ఇది సరిగ్గా ఉందా?`
+          : `I understood your complaint. Here is what I heard: ${cleaned}. Is this correct?`;
+      setTtsPrompt(fallback);
+      setTtsLang(resolvedLang === "te-IN" ? "te-IN" : "en-IN");
+      setFeedback(fallback);
+    }
+  }
 
   async function handleMicClick() {
-    if (!adapter.isAvailable) {
+    if (isStreaming) {
+      sessionRef.current?.stop();
+      setVoiceState(editableTranscript ? "transcript_ready" : "completed");
+      return;
+    }
+
+    if (!liveSttAvailable) {
       setVoiceState("unavailable");
       setLastInput(null);
       setFeedback(t.voice.unavailableNotice);
       return;
     }
 
-    setVoiceState("listening");
-    setFeedback(null);
-    try {
-      const transcript = await adapter.startListening(locale);
-      if (!transcript) {
-        setVoiceState("idle");
-        return;
-      }
-      handleCommand(transcript);
-    } catch (err) {
+    if (authStatus !== "authenticated" || !accessToken) {
       setVoiceState("error");
-      setFeedback(err instanceof Error ? err.message : t.voice.unavailableNotice);
+      setFeedback("Please sign in first to start a protected live voice session.");
+      return;
     }
+
+    setFeedback(null);
+    setPartialTranscript("");
+    setEditableTranscript("");
+    setTtsPrompt(null);
+    setHasAudioBlob(false);
+
+    if (!sessionRef.current) {
+      sessionRef.current = new LiveVoiceSession();
+    }
+
+    await sessionRef.current.start(accessToken, inputLang, {
+      onState: (next) => setVoiceState(next),
+      onPartialTranscript: (text, lang) => {
+        setPartialTranscript(text);
+        if (lang) setDetectedLang(lang);
+      },
+      onLanguageDetected: (lang) => setDetectedLang(lang),
+      onFinalTranscript: (text, lang) => {
+        void finalizeUtterance(text, lang);
+      },
+      onError: (_code, message) => {
+        setFeedback(message);
+      },
+    });
+  }
+
+  function handleStop() {
+    sessionRef.current?.stop();
+    stopAudioPlayback();
+    setVoiceState(editableTranscript ? "transcript_ready" : "completed");
+  }
+
+  function handleReplayAudio() {
+    if (audioUrlRef.current) {
+      stopAudioPlayback();
+      const audio = new Audio(audioUrlRef.current);
+      audioRef.current = audio;
+      setVoiceState("speaking");
+      audio.onended = () => setVoiceState("transcript_ready");
+      void audio.play().catch(() => setVoiceState("transcript_ready"));
+    } else if (ttsPrompt) {
+      void playConfirmationAudio(ttsPrompt, ttsLang);
+    }
+  }
+
+  function handleConfirmDraft() {
+    const cleaned = editableTranscript.trim();
+    if (!cleaned) return;
+    saveVoiceDraft({
+      transcript: cleaned,
+      languageCode: detectedLang === "te-IN" ? "te-IN" : detectedLang === "en-IN" ? "en-IN" : inputLang,
+      confirmedAt: new Date().toISOString(),
+    });
+    router.push("/citizen/report");
+  }
+
+  function handleCancelTranscript() {
+    handleStop();
+    setPartialTranscript("");
+    setEditableTranscript("");
+    setTtsPrompt(null);
+    setFeedback(null);
+    setHasAudioBlob(false);
+    setVoiceState(liveSttAvailable ? "idle" : "unavailable");
   }
 
   function handleCommand(raw: string) {
@@ -106,12 +307,99 @@ export function VoiceAssistant({
         </p>
       </div>
 
-      <VoiceButton state={voiceState} label={t.voice.micLabel} onClick={handleMicClick} />
+      {/* Speech Language Mode Selector */}
+      <div
+        role="group"
+        aria-label="Speech recognition language"
+        className="inline-flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-[#36C5F0]/25 bg-[#07111F]/80 p-1"
+      >
+        {(
+          [
+            { code: "auto", label: "Auto (TE/EN)" },
+            { code: "te-IN", label: "తెలుగు" },
+            { code: "en-IN", label: "English" },
+          ] as const
+        ).map((opt) => (
+          <button
+            key={opt.code}
+            type="button"
+            onClick={() => setInputLang(opt.code)}
+            aria-pressed={inputLang === opt.code}
+            className={`min-h-9 rounded-lg px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+              inputLang === opt.code
+                ? "bg-[#36C5F0] text-[#07111F]"
+                : "text-[#A9B8CC] hover:text-[#F4F7FC]"
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
 
-      {!adapter.isAvailable && (
+      <div className="flex items-center justify-center gap-4">
+        <VoiceButton state={voiceState} label={t.voice.micLabel} onClick={() => void handleMicClick()} />
+        {isStreaming && (
+          <Button type="button" variant="outline" size="lg" onClick={handleStop} className="border-rose-400/60 text-rose-200 hover:bg-rose-500/20">
+            <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+            <span>STOP</span>
+          </Button>
+        )}
+      </div>
+
+      {!liveSttAvailable && (
         <div className="flex max-w-2xl items-start gap-2.5 rounded-xl border border-[#E6B85C]/35 bg-[#E6B85C]/10 px-4 py-3 text-left text-xs leading-relaxed text-[#F4F7FC] sm:text-sm">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#E6B85C]" aria-hidden="true" />
           <p>{t.voice.unavailableNotice}</p>
+        </div>
+      )}
+
+      {/* Live Interim Transcript */}
+      {partialTranscript && (
+        <div className="w-full max-w-2xl rounded-xl border border-[#36C5F0]/40 bg-[#07111F]/75 p-4 text-left">
+          <div className="mb-1 flex items-center justify-between text-xs">
+            <span className="font-semibold text-[#36C5F0]">Listening (interim)</span>
+            {detectedLang && <Badge variant="electric">{detectedLang}</Badge>}
+          </div>
+          <p className="text-base text-[#F4F7FC]">{partialTranscript}</p>
+        </div>
+      )}
+
+      {/* Editable Final Transcript & Explicit Confirmation Controls */}
+      {editableTranscript && (
+        <div className="w-full max-w-2xl space-y-3 rounded-2xl border border-[#E6B85C]/45 bg-[#07111F]/85 p-5 text-left">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="pv-editable-transcript" className="text-sm font-semibold text-[#E6B85C]">
+              Review & Edit Transcript (Not submitted yet)
+            </label>
+            {detectedLang && <Badge variant="gold">Detected: {detectedLang}</Badge>}
+          </div>
+          <textarea
+            id="pv-editable-transcript"
+            rows={4}
+            value={editableTranscript}
+            onChange={(e) => setEditableTranscript(e.target.value)}
+            className="w-full rounded-xl border border-[#36C5F0]/35 bg-[#101D30] p-3 text-base text-[#F4F7FC] focus-visible:border-[#36C5F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#36C5F0]/60"
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="gold" size="sm" onClick={handleConfirmDraft}>
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span>Confirm & Draft Complaint</span>
+            </Button>
+            {(hasAudioBlob || ttsPrompt) && (
+              <Button type="button" variant="outline" size="sm" onClick={handleReplayAudio}>
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                <span>Replay Audio</span>
+              </Button>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={() => void handleMicClick()}>
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <span>Record Again</span>
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={handleCancelTranscript}>
+              <X className="h-4 w-4" aria-hidden="true" />
+              <span>Cancel</span>
+            </Button>
+          </div>
         </div>
       )}
 

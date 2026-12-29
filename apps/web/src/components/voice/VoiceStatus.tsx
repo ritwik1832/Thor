@@ -8,13 +8,19 @@ export function VoiceStatus({ state }: { state: VoiceState }) {
   const { t } = useLocale();
 
   const variant =
-    state === "response_ready"
+    state === "response_ready" || state === "transcript_ready" || state === "completed"
       ? "success"
-      : state === "error"
+      : state === "error" ||
+          state === "permission_denied" ||
+          state === "connection_error" ||
+          state === "quota_unavailable"
         ? "offline"
-        : state === "unavailable" || state === "processing"
+        : state === "unavailable" ||
+            state === "processing" ||
+            state === "requesting_permission" ||
+            state === "connecting"
           ? "gold"
-          : state === "listening"
+          : state === "listening" || state === "speaking"
             ? "electric"
             : "neutral";
 

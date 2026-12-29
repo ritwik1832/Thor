@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { LocaleProvider } from "@/lib/i18n/locale-context";
@@ -11,21 +11,27 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("VoiceAssistant Component", () => {
-  it("honestly displays unavailable state when Sarvam AI is not connected", () => {
+  it("honestly displays unavailable state when backend STT is not reachable/configured", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("offline"));
+
     render(
       <LocaleProvider>
         <VoiceAssistant />
       </LocaleProvider>,
     );
 
-    expect(screen.getByTestId("voice-status")).toHaveTextContent(
-      /Voice service unavailable/i,
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("voice-status")).toHaveTextContent(
+        /Voice service unavailable/i,
+      );
+    });
     fireEvent.click(screen.getByRole("button", { name: /Voice microphone control/i }));
     expect(screen.getByTestId("voice-feedback")).toHaveTextContent(/Phase 4/i);
   });
 
-  it("executes typed allowlisted help command and rejects unsafe input", () => {
+  it("executes typed allowlisted help command and rejects unsafe input", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("offline"));
+
     render(
       <LocaleProvider>
         <VoiceAssistant />

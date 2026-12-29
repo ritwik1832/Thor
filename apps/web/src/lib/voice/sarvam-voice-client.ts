@@ -1,0 +1,316 @@
+import { publicEnv } from "@/lib/env";
+import { int16ToBase64, TARGET_SAMPLE_RATE, CHUNK_SAMPLE_COUNT } from "@/lib/voice/audio-resample";
+import type {
+  VoiceConfirmationPayload,
+  VoiceInputLanguage,
+  VoiceStatusPayload,
+} from "@/lib/voice/voice-types";
+
+export const VOICE_DRAFT_STORAGE_KEY = "pv360_voice_draft";
+
+export interface VoiceDraft {
+  transcript: string;
+  languageCode: "te-IN" | "en-IN" | "auto";
+  confirmedAt: string;
+}
+
+export function saveVoiceDraft(draft: VoiceDraft): void {
+  try {
+    window.sessionStorage.setItem(VOICE_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function consumeVoiceDraft(): VoiceDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(VOICE_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(VOICE_DRAFT_STORAGE_KEY);
+    const parsed = JSON.parse(raw) as VoiceDraft;
+    return parsed?.transcript ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildVoiceWebSocketUrl(apiUrl: string = publicEnv.apiUrl): string {
+  const wsBase = apiUrl.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
+  return `${wsBase.replace(/\/+$/, "")}/api/v1/voice/stream`;
+}
+
+export async function fetchVoiceStatus(signal?: AbortSignal): Promise<VoiceStatusPayload> {
+  const res = await fetch(`${publicEnv.apiUrl}/api/v1/voice/status`, { signal });
+  if (!res.ok) {
+    throw new Error(`Voice status check failed (HTTP ${res.status}).`);
+  }
+  return (await res.json()) as VoiceStatusPayload;
+}
+
+export async function requestVoiceConfirmation(
+  transcript: string,
+  languageCode: VoiceInputLanguage,
+): Promise<VoiceConfirmationPayload> {
+  const res = await fetch(`${publicEnv.apiUrl}/api/v1/voice/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ transcript, language_code: languageCode }),
+  });
+  if (!res.ok) {
+    throw new Error("Could not build confirmation prompt.");
+  }
+  return (await res.json()) as VoiceConfirmationPayload;
+}
+
+export async function synthesizeVoiceSpeech(
+  accessToken: string,
+  text: string,
+  languageCode: "te-IN" | "en-IN",
+  pace = 1.0,
+): Promise<Blob> {
+  const res = await fetch(`${publicEnv.apiUrl}/api/v1/voice/speak`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      text,
+      language_code: languageCode,
+      pace,
+      speech_sample_rate: 22050,
+    }),
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    const detail = errBody?.detail ? String(errBody.detail) : `TTS failed (HTTP ${res.status}).`;
+    throw new Error(detail);
+  }
+  return res.blob();
+}
+
+export interface LiveVoiceSessionCallbacks {
+  onState: (
+    state:
+      | "requesting_permission"
+      | "connecting"
+      | "listening"
+      | "processing"
+      | "completed"
+      | "permission_denied"
+      | "connection_error"
+      | "quota_unavailable"
+      | "error",
+  ) => void;
+  onPartialTranscript: (text: string, languageCode?: string | null) => void;
+  onFinalTranscript: (text: string, languageCode?: string | null) => void;
+  onLanguageDetected: (languageCode: string) => void;
+  onError: (code: string, message: string) => void;
+}
+
+/**
+ * Manages one live Browser -> FastAPI -> Sarvam Saaras v4 streaming session.
+ * - Uses AudioWorklet for real 48 kHz -> 16 kHz Int16 PCM resampling.
+ * - Authenticates via first WebSocket message (never puts JWT in URL).
+ * - Always releases microphone tracks and closes sockets on stop/error/unmount.
+ */
+export class LiveVoiceSession {
+  private ws: WebSocket | null = null;
+  private audioContext: AudioContext | null = null;
+  private mediaStream: MediaStream | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private active = false;
+
+  async start(
+    accessToken: string,
+    languageCode: VoiceInputLanguage,
+    callbacks: LiveVoiceSessionCallbacks,
+  ): Promise<void> {
+    if (this.active) {
+      return;
+    }
+    this.active = true;
+    callbacks.onState("requesting_permission");
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      this.cleanup();
+      callbacks.onState("error");
+      callbacks.onError("mic_unsupported", "Microphone capture is not supported in this browser.");
+      return;
+    }
+
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch {
+      this.cleanup();
+      callbacks.onState("permission_denied");
+      callbacks.onError(
+        "permission_denied",
+        "Microphone permission was denied. Please allow mic access or use manual text input.",
+      );
+      return;
+    }
+
+    callbacks.onState("connecting");
+    const wsUrl = buildVoiceWebSocketUrl();
+
+    try {
+      this.ws = new WebSocket(wsUrl);
+    } catch {
+      this.cleanup();
+      callbacks.onState("connection_error");
+      callbacks.onError("connection_error", "Could not open voice WebSocket connection.");
+      return;
+    }
+
+    this.ws.onopen = () => {
+      this.ws?.send(
+        JSON.stringify({
+          event: "authenticate",
+          access_token: accessToken,
+        }),
+      );
+    };
+
+    this.ws.onmessage = (event) => {
+      if (typeof event.data !== "string") return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(event.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = String(msg.event || "");
+      if (type === "ready") {
+        this.ws?.send(
+          JSON.stringify({
+            event: "start",
+            language_code: languageCode,
+            sample_rate: TARGET_SAMPLE_RATE,
+          }),
+        );
+      } else if (type === "session_started") {
+        void this.startAudioPipeline(callbacks);
+      } else if (type === "transcript_partial") {
+        callbacks.onPartialTranscript(
+          String(msg.text || ""),
+          msg.language_code ? String(msg.language_code) : null,
+        );
+      } else if (type === "language_detected" && msg.language_code) {
+        callbacks.onLanguageDetected(String(msg.language_code));
+      } else if (type === "transcript_final") {
+        callbacks.onFinalTranscript(
+          String(msg.text || ""),
+          msg.language_code ? String(msg.language_code) : null,
+        );
+      } else if (type === "vad_speech_end") {
+        callbacks.onState("processing");
+      } else if (type === "session_completed") {
+        this.cleanup();
+        callbacks.onState("completed");
+      } else if (type === "voice_error") {
+        const code = String(msg.code || "voice_error");
+        const message = String(msg.message || "Voice service error.");
+        if (code === "quota_unavailable") {
+          callbacks.onState("quota_unavailable");
+        } else {
+          callbacks.onState("error");
+        }
+        callbacks.onError(code, message);
+      }
+    };
+
+    this.ws.onerror = () => {
+      if (!this.active) return;
+      callbacks.onState("connection_error");
+      callbacks.onError("connection_error", "Voice connection interrupted.");
+      this.cleanup();
+    };
+
+    this.ws.onclose = () => {
+      if (this.active) {
+        this.cleanup();
+      }
+    };
+  }
+
+  private async startAudioPipeline(callbacks: LiveVoiceSessionCallbacks): Promise<void> {
+    if (!this.mediaStream || !this.ws || !this.active) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.audioContext = new AudioCtx();
+      await this.audioContext.audioWorklet.addModule("/audio/pcm-processor.worklet.js");
+      this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
+      this.workletNode = new AudioWorkletNode(this.audioContext, "pcm16-resample-processor", {
+        processorOptions: {
+          targetSampleRate: TARGET_SAMPLE_RATE,
+          chunkSamples: CHUNK_SAMPLE_COUNT,
+        },
+      });
+      this.workletNode.port.onmessage = (evt: MessageEvent<ArrayBuffer>) => {
+        if (!this.active || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        const b64 = int16ToBase64(evt.data);
+        this.ws.send(JSON.stringify({ event: "audio", audio: b64 }));
+      };
+      this.sourceNode.connect(this.workletNode);
+      callbacks.onState("listening");
+    } catch {
+      this.cleanup();
+      callbacks.onState("error");
+      callbacks.onError("audio_pipeline_error", "Could not initialize browser audio resampling.");
+    }
+  }
+
+  stop(): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ event: "stop" }));
+      } catch {
+        // Ignore close races
+      }
+    }
+    this.cleanup();
+  }
+
+  cleanup(): void {
+    this.active = false;
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
+    if (this.sourceNode) {
+      this.sourceNode.disconnect();
+      this.sourceNode = null;
+    }
+    if (this.audioContext) {
+      void this.audioContext.close().catch(() => undefined);
+      this.audioContext = null;
+    }
+    if (this.mediaStream) {
+      for (const track of this.mediaStream.getTracks()) {
+        track.stop();
+      }
+      this.mediaStream = null;
+    }
+    if (this.ws) {
+      const sock = this.ws;
+      this.ws = null;
+      sock.onmessage = null;
+      sock.onerror = null;
+      sock.onclose = null;
+      if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
+        sock.close();
+      }
+    }
+  }
+}
