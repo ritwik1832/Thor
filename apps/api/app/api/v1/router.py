@@ -9,6 +9,7 @@ from app.api.v1.endpoints import (
     departments,
     govconnect,
     health,
+    model_lab,
     monitoring,
     profiles,
     vision,
@@ -28,3 +29,4 @@ api_v1_router.include_router(govconnect.router)
 api_v1_router.include_router(community.router)
 api_v1_router.include_router(vision.router)
 api_v1_router.include_router(monitoring.router)
+api_v1_router.include_router(model_lab.router)

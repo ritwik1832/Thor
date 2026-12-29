@@ -171,6 +171,14 @@ function ThorCommandContent() {
               <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
               Open Community Intelligence &amp; Geographic AI →
             </Link>
+            <br />
+            <Link
+              href="/thor/model-lab"
+              className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[#E6B85C] hover:underline"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Open THOR Model Lab (Admin) →
+            </Link>
           </Card>
 
           <Card className="bg-[#14243A] thor-gold-border">

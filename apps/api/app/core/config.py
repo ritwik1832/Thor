@@ -59,6 +59,17 @@ class Settings(BaseSettings):
     sarvam_tts_telugu_speaker: str | None = None
     sarvam_tts_english_speaker: str | None = None
 
+    # Phase 10: THOR Model Lab & controlled fine-tuning safety gates (OFF by default)
+    enable_fine_tuning: bool = False
+    allow_paid_tuning_jobs: bool = False
+    fine_tuning_provider: str | None = None
+    fine_tuning_base_model: str | None = None
+    training_dataset_uri: str | None = None
+    validation_dataset_uri: str | None = None
+    cloud_project_id: str | None = None
+    cloud_region: str | None = None
+    cloud_storage_bucket: str | None = None
+
     @property
     def cors_origins(self) -> list[str]:
         """Parse comma-separated CORS origins into a clean list."""
