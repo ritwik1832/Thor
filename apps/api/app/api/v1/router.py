@@ -10,6 +10,7 @@ from app.api.v1.endpoints import (
     govconnect,
     health,
     profiles,
+    vision,
     voice,
     voice_assistant,
 )
@@ -24,3 +25,4 @@ api_v1_router.include_router(voice_assistant.router)
 api_v1_router.include_router(agents.router)
 api_v1_router.include_router(govconnect.router)
 api_v1_router.include_router(community.router)
+api_v1_router.include_router(vision.router)

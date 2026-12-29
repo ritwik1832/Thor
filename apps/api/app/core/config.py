@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # Backend-only Google Gemini configuration
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
+    vision_model: str | None = None
+    max_vision_image_bytes: int = Field(default=8_388_608, gt=0, le=20_971_520)
+    max_vision_dimension: int = Field(default=4096, ge=256, le=8192)
 
     # Backend-only Sarvam AI voice configuration
     sarvam_api_key: SecretStr | None = None
@@ -72,6 +75,14 @@ class Settings(BaseSettings):
     @property
     def gemini_configured(self) -> bool:
         return self._is_set(self.gemini_api_key)
+
+    @property
+    def effective_vision_model(self) -> str | None:
+        if self._is_text_set(self.vision_model):
+            return self.vision_model.strip()  # type: ignore[union-attr]
+        if self._is_text_set(self.gemini_model):
+            return self.gemini_model.strip()
+        return None
 
     @property
     def sarvam_configured(self) -> bool:

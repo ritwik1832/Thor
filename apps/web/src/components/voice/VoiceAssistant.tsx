@@ -6,6 +6,7 @@ import { CheckCircle2, Info, RotateCcw, Square, Volume2, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { OptionalPhotoCapture } from "@/components/voice/OptionalPhotoCapture";
 import { VoiceButton } from "@/components/voice/VoiceButton";
 import { VoiceCommandInput } from "@/components/voice/VoiceCommandInput";
 import { VoiceStatus } from "@/components/voice/VoiceStatus";
@@ -503,6 +504,13 @@ export function VoiceAssistant({
       </div>
 
       <VoiceTranscript transcript={lastInput} feedback={feedback} />
+
+      {!compact && (
+        <OptionalPhotoCapture
+          accessToken={accessToken}
+          citizenStatement={editableTranscript || lastInput || undefined}
+        />
+      )}
 
       {!compact && (
         <div className="w-full max-w-2xl border-t border-[#36C5F0]/15 pt-4 text-left text-xs leading-relaxed text-[#A9B8CC]">
