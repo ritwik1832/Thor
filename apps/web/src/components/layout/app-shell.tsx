@@ -11,6 +11,7 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Phone,
   Shield,
   Sparkles,
 } from "lucide-react";
@@ -56,7 +57,7 @@ export function LanguageSwitcher() {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
   const { t } = useLocale();
   const { status, role, signOut } = useAuth();
 
@@ -64,6 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/citizen/home", label: t.nav.citizenHome, icon: Home },
     { href: "/citizen/report", label: t.nav.report, icon: FilePlus2 },
     { href: "/citizen/complaints", label: t.nav.myComplaints, icon: ListChecks },
+    { href: "/directory", label: t.nav.directory, icon: Phone },
     { href: "/officer/dashboard", label: t.nav.officerDashboard, icon: LayoutDashboard },
     { href: "/thor/command-center", label: t.nav.commandCenter, icon: Sparkles },
     { href: "/thor/community-intelligence", label: "Community AI", icon: MapPin },
@@ -143,7 +145,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         aria-label="Mobile quick navigation"
         className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-[#36C5F0]/25 bg-[#07111F]/95 px-2 py-2 backdrop-blur-xl lg:hidden"
       >
-        {[navItems[0], navItems[1], navItems[2], navItems[4]].map((item) => {
+        {[navItems[0], navItems[1], navItems[2], navItems[3]].map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (

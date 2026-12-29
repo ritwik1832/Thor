@@ -67,7 +67,7 @@ function DemoControlContent() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "prajavoice-360-demo-report.json";
+      a.download = "thor-solutions-demo-report.json";
       a.click();
       URL.revokeObjectURL(url);
       setMessage("Exported honest demo readiness report JSON.");

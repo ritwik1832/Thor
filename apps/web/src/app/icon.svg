@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="thor-ring" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#36C5F0" />
+      <stop offset="55%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#E6B85C" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#07111F" />
+  <polygon points="32,6 54,18 54,46 32,58 10,46 10,18" fill="#0B1832" stroke="url(#thor-ring)" stroke-width="3.5" />
+  <path d="M19 32h4l3.5-9 5 18 4.5-12.5 3.5 3.5h5.5" stroke="#E6B85C" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

@@ -9,7 +9,7 @@ export function Footer({ copy }: { copy: LandingCopy["footer"] }) {
           <BrandEmblem className="h-9 w-9" />
           <div>
             <p className="font-[family-name:var(--font-display)] text-sm font-bold tracking-wide text-slate-100">
-              PRAJAVOICE <span className="text-amber-300">360</span>
+              THOR <span className="text-amber-300">SOLUTIONS</span>
             </p>
             <p className="text-xs text-slate-300">
               {copy.team} · {copy.category}

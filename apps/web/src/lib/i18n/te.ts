@@ -2,15 +2,16 @@ import type { TranslationDict } from "@/lib/i18n/en";
 
 export const te: TranslationDict = {
   brand: {
-    title: "ప్రజావాయిస్",
-    accent: "360",
-    subtitle: "టీమ్ థోర్ · వాయిస్ ఇంటెలిజెన్స్",
+    title: "THOR",
+    accent: "SOLUTIONS",
+    subtitle: "స్మార్ట్ పాలన · సాధికార పౌరులు",
   },
   nav: {
     landing: "సమీక్ష",
     citizenHome: "పౌర హోమ్",
     report: "ఫిర్యాదు",
     myComplaints: "నా ఫిర్యాదులు",
+    directory: "డైరెక్టరీ",
     officerDashboard: "అధికారి పోర్టల్",
     commandCenter: "థోర్ కమాండ్",
     signIn: "సైన్ ఇన్",
@@ -202,7 +203,7 @@ export const te: TranslationDict = {
       "అన్ని అధికారిక ప్రభుత్వ చర్యలకు తప్పనిసరిగా మానవ అధికారి ఆమోదం అవసరం.",
   },
   auth: {
-    title: "PRAJAVOICE 360 లో సైన్ ఇన్ చేయండి",
+    title: "THOR SOLUTIONS లో సైన్ ఇన్ చేయండి",
     subtitle: "మీ Supabase Auth ఖాతాను ఉపయోగించండి. పాత్రలను FastAPI బ్యాకెండ్ ధృవీకరిస్తుంది.",
     emailLabel: "ఇమెయిల్ చిరునామా",
     passwordLabel: "పాస్‌వర్డ్",

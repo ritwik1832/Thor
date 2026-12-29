@@ -22,7 +22,7 @@ export function Navbar({ copy, locale, onLocaleChange }: NavbarProps) {
           <BrandEmblem />
           <div className="leading-tight">
             <span className="block font-[family-name:var(--font-display)] text-lg font-bold tracking-wide text-slate-50">
-              PRAJAVOICE <span className="text-amber-300">360</span>
+              THOR <span className="text-amber-300">SOLUTIONS</span>
             </span>
             <span className="block text-[11px] font-medium tracking-wider text-sky-300/90 uppercase">
               {copy.brandSubtitle}

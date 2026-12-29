@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 /**
- * Original geometric civic-beacon emblem for PRAJAVOICE 360.
+ * Original geometric civic-beacon emblem for THOR SOLUTIONS.
  * Depicts an angular shield ring (360° governance) enclosing a voice-wave pulse.
  * Contains no copyrighted logos or character artwork.
  */

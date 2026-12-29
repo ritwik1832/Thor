@@ -23,9 +23,10 @@ const notoTelugu = Noto_Sans_Telugu({
 });
 
 export const metadata: Metadata = {
-  title: "PRAJAVOICE 360 — Voice-First Civic & Health Intelligence | Team Thor",
+  title: "THOR SOLUTIONS — Voice-First Intelligent Governance & Public Grievance Platform",
   description:
-    "Multilingual (Telugu & English) voice-first urban-rural governance and community health intelligence platform by Team Thor.",
+    "Intelligent Governance. Empowered Citizens. Multilingual (Telugu & English) voice-first urban-rural governance, public grievance management, and community health intelligence platform.",
+  applicationName: "THOR SOLUTIONS",
 };
 
 export const viewport: Viewport = {

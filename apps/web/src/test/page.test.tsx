@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/page";
 
-describe("PRAJAVOICE 360 Landing Page", () => {
+describe("THOR SOLUTIONS Landing Page", () => {
   it("renders hero, civic pillars, and honest Phase 1 disclaimer", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("offline"));
 

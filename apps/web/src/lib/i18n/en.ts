@@ -1,14 +1,15 @@
 export const en = {
   brand: {
-    title: "PRAJAVOICE",
-    accent: "360",
-    subtitle: "Team Thor · Voice Intelligence",
+    title: "THOR",
+    accent: "SOLUTIONS",
+    subtitle: "Intelligent Governance · Empowered Citizens",
   },
   nav: {
     landing: "Overview",
     citizenHome: "Citizen Home",
     report: "Report Issue",
     myComplaints: "My Complaints",
+    directory: "Directory",
     officerDashboard: "Officer Portal",
     commandCenter: "THOR Command",
     signIn: "Sign In",
@@ -200,7 +201,7 @@ export const en = {
       "All official government dispatches and work orders strictly require explicit human officer approval.",
   },
   auth: {
-    title: "Sign In to PRAJAVOICE 360",
+    title: "Sign In to THOR SOLUTIONS",
     subtitle: "Use your Supabase Auth account. Roles are verified strictly by the FastAPI backend.",
     emailLabel: "Email address",
     passwordLabel: "Password",

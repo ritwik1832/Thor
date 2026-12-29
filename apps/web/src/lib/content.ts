@@ -71,7 +71,7 @@ export interface LandingCopy {
 export const LANDING_COPY: Record<SupportedLocale, LandingCopy> = {
   en: {
     nav: {
-      brandSubtitle: "Team Thor · Voice Intelligence",
+      brandSubtitle: "Intelligent Governance · Empowered Citizens",
       pillars: "Civic Pillars",
       capabilities: "Principles",
       architecture: "Architecture",
@@ -82,7 +82,7 @@ export const LANDING_COPY: Record<SupportedLocale, LandingCopy> = {
       eyebrow: "Agentic AI · Voice Agent · Telugu & English",
       titleLine1: "Every Citizen Voice.",
       titleAccent: "One Civic Command.",
-      teluguTagline: "ప్రజావాయిస్ 360 — ప్రజల గొంతుకకు స్పష్టమైన పరిష్కారం",
+      teluguTagline: "THOR SOLUTIONS — ప్రజల గొంతుకకు స్పష్టమైన పరిష్కారం",
       description:
         "A voice-first, multilingual governance and community health intelligence platform designed to bridge citizens with urban, rural, and public-health authorities—built with strict human officer approval at every decision point.",
       primaryCta: "Explore 360° Civic Pillars",
@@ -198,7 +198,7 @@ export const LANDING_COPY: Record<SupportedLocale, LandingCopy> = {
     },
     governance: {
       title: "Transparency & Responsible AI Pledge",
-      body: "PRAJAVOICE 360 is built for a national-level hackathon with real-world governance discipline. We never disguise simulated workflows as live government integrations.",
+      body: "THOR SOLUTIONS is built for a national-level hackathon with real-world governance discipline. We never disguise simulated workflows as live government integrations.",
       points: [
         "Every official dispatch, notice, or record update requires explicit human officer approval.",
         "The live health indicator queries the real FastAPI /api/v1/health endpoint—never mocked data.",
@@ -209,7 +209,7 @@ export const LANDING_COPY: Record<SupportedLocale, LandingCopy> = {
       team: "Built by Team Thor",
       category: "Category: Agentic AI — Voice Agent",
       status: "Phase 1 Foundation · No Live Government Integrations",
-      copyright: "PRAJAVOICE 360 — Open architecture foundation for multilingual civic intelligence.",
+      copyright: "THOR SOLUTIONS — Intelligent Governance. Empowered Citizens.",
     },
   },
   te: {
@@ -225,7 +225,7 @@ export const LANDING_COPY: Record<SupportedLocale, LandingCopy> = {
       eyebrow: "ఏజెంటిక్ AI · వాయిస్ ఏజెంట్ · తెలుగు & ఇంగ్లీష్",
       titleLine1: "ప్రతి పౌరుని గొంతుక.",
       titleAccent: "ఒకే ప్రజా కమాండ్.",
-      teluguTagline: "PRAJAVOICE 360 — Urban, Rural & Public Health Intelligence",
+      teluguTagline: "THOR SOLUTIONS — Intelligent Governance. Empowered Citizens.",
       description:
         "పట్టణ, గ్రామీణ మరియు ప్రజారోగ్య అధికారులతో పౌరులను అనుసంధానించే బహుభాషా వాయిస్-ఫస్ట్ AI ప్లాట్‌ఫారమ్. ప్రతి ప్రభుత్వ చర్యకు తప్పనిసరిగా మానవ అధికారి ఆమోదం ఉంటుంది.",
       primaryCta: "ప్రధాన విభాగాలను చూడండి",
@@ -341,7 +341,7 @@ export const LANDING_COPY: Record<SupportedLocale, LandingCopy> = {
     },
     governance: {
       title: "పారదర్శకత & బాధ్యతాయుత AI ప్రతిజ్ఞ",
-      body: "PRAJAVOICE 360 నిజమైన పాలనా క్రమశిక్షణతో రూపొందించబడింది. అనుకరణ విధానాలను మేము ఎప్పటికీ ప్రత్యక్ష ప్రభుత్వ అనుసంధానాలుగా చెప్పము.",
+      body: "THOR SOLUTIONS నిజమైన పాలనా క్రమశిక్షణతో రూపొందించబడింది. అనుకరణ విధానాలను మేము ఎప్పటికీ ప్రత్యక్ష ప్రభుత్వ అనుసంధానాలుగా చెప్పము.",
       points: [
         "ప్రతి అధికారిక చర్య, నోటీసు లేదా రికార్డు మార్పుకు మానవ అధికారి ఆమోదం తప్పనిసరి.",
         "లైవ్ హెల్త్ సూచిక నిజమైన FastAPI /api/v1/health ఎండ్‌పాయింట్‌ను తనిఖీ చేస్తుంది.",
@@ -352,7 +352,7 @@ export const LANDING_COPY: Record<SupportedLocale, LandingCopy> = {
       team: "టీమ్ థోర్ ద్వారా నిర్మించబడింది",
       category: "విభాగం: ఏజెంటిక్ AI — వాయిస్ ఏజెంట్",
       status: "దశ 1 పునాది · ప్రత్యక్ష ప్రభుత్వ అనుసంధానాలు లేవు",
-      copyright: "PRAJAVOICE 360 — బహుభాషా ప్రజా సేవల మేధస్సు కోసం ఓపెన్ ఆర్కిటెక్చర్.",
+      copyright: "THOR SOLUTIONS — బహుభాషా ప్రజా సేవల మేధస్సు కోసం ఓపెన్ ఆర్కిటెక్చర్.",
     },
   },
 };

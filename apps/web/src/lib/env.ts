@@ -9,7 +9,7 @@ const rawSupabasePublishableKey = (
 ).trim();
 
 export const publicEnv = {
-  appName: process.env.NEXT_PUBLIC_APP_NAME || "PRAJAVOICE 360",
+  appName: process.env.NEXT_PUBLIC_APP_NAME || "THOR SOLUTIONS",
   apiUrl: (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, ""),
   supabaseUrl: rawSupabaseUrl,
   supabasePublishableKey: rawSupabasePublishableKey,

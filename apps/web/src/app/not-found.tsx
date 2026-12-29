@@ -14,7 +14,7 @@ export default function NotFound() {
           Page not found
         </h1>
         <p className="mt-2 text-sm text-[#A9B8CC]">
-          Return to PRAJAVOICE 360 to continue.
+          Return to THOR SOLUTIONS to continue.
         </p>
         <div className="mt-6 flex justify-center gap-3">
           <Link href="/" className={cn(buttonVariants({ variant: "primary" }))}>
