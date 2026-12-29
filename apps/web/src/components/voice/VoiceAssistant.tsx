@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Info, RotateCcw, Square, Volume2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -14,14 +15,18 @@ import { VoiceTranscript } from "@/components/voice/VoiceTranscript";
 import { useAuth } from "@/lib/auth/auth-context";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
+  analyzeVoiceComplaint,
   converseWithThorVoice,
   fetchVoiceStatus,
   LiveVoiceSession,
   requestVoiceConfirmation,
   saveVoiceDraft,
   synthesizeVoiceSpeech,
+  type VoiceAnalyzePayload,
   type VoiceConversePayload,
 } from "@/lib/voice/sarvam-voice-client";
+import { api } from "@/lib/api/endpoints";
+import type { Complaint } from "@/lib/api/types";
 import { defaultVoiceAdapter } from "@/lib/voice/voice-adapter";
 import { routeVoiceCommand } from "@/lib/voice/voice-command-router";
 import type {
@@ -50,6 +55,12 @@ export function VoiceAssistant({
   const lastFinalRef = useRef<string>("");
   const utteranceHandledRef = useRef<boolean>(false);
   const latestPartialRef = useRef<string>("");
+  // Single-instance TTS playback guards — prevents overlapping / duplicate voices permanently
+  const ttsRunIdRef = useRef<number>(0);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const lastTtsKeyRef = useRef<string>("");
+  const lastTtsAtRef = useRef<number>(0);
+  const submittingComplaintRef = useRef<boolean>(false);
 
   const [backendStatus, setBackendStatus] = useState<VoiceStatusPayload | null>(null);
   const [voiceState, setVoiceState] = useState<VoiceState>("unavailable");
@@ -64,6 +75,10 @@ export function VoiceAssistant({
   const [hasAudioBlob, setHasAudioBlob] = useState(false);
   const [conversationSessionId, setConversationSessionId] = useState<string | null>(null);
   const [converseReply, setConverseReply] = useState<VoiceConversePayload | null>(null);
+  const [pendingAnalysis, setPendingAnalysis] = useState<VoiceAnalyzePayload | null>(null);
+  const [editingPending, setEditingPending] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [registeredComplaint, setRegisteredComplaint] = useState<Complaint | null>(null);
 
   const liveSttAvailable = Boolean(backendStatus?.stt_configured || adapter.isAvailable);
   const isStreaming =
@@ -87,24 +102,52 @@ export function VoiceAssistant({
     return () => {
       controller.abort();
       sessionRef.current?.cleanup();
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
-      }
+      stopAudioPlayback();
     };
   }, [adapter.isAvailable]);
 
   function stopAudioPlayback() {
+    // Invalidate any in-flight TTS request so stale audio can NEVER play late
+    ttsRunIdRef.current += 1;
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
+      audioRef.current.src = "";
       audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser speechSynthesis errors
+      }
     }
   }
 
-  async function playConfirmationAudio(text: string, lang: "te-IN" | "en-IN") {
-    if (!accessToken || !backendStatus?.tts_configured) return;
+  async function playConfirmationAudio(
+    text: string,
+    lang: "te-IN" | "en-IN",
+    options?: { allowRepeat?: boolean; restoreState?: VoiceState },
+  ) {
+    const cleaned = text.trim();
+    if (!cleaned || !accessToken || !backendStatus?.tts_configured) return;
+
+    // Suppress duplicate identical TTS responses fired within 2.5 seconds
+    const ttsKey = `${lang}:${cleaned}`;
+    const now = Date.now();
+    if (!options?.allowRepeat && lastTtsKeyRef.current === ttsKey && now - lastTtsAtRef.current < 2500) {
+      return;
+    }
+
     const speakerReady =
       lang === "te-IN"
         ? backendStatus.telugu_speaker_configured
@@ -118,24 +161,164 @@ export function VoiceAssistant({
       return;
     }
 
+    stopAudioPlayback();
+    const runId = ttsRunIdRef.current;
+    const abortCtrl = new AbortController();
+    ttsAbortRef.current = abortCtrl;
+    lastTtsKeyRef.current = ttsKey;
+    lastTtsAtRef.current = now;
+    const fallbackState: VoiceState = options?.restoreState ?? "transcript_ready";
+
     try {
-      stopAudioPlayback();
       setVoiceState("speaking");
-      const blob = await synthesizeVoiceSpeech(accessToken, text, lang, 1.0);
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
-      }
+      const blob = await synthesizeVoiceSpeech(accessToken, cleaned, lang, 1.0, abortCtrl.signal);
+      // Drop stale response if another TTS request or stop/unmount happened in the meantime
+      if (runId !== ttsRunIdRef.current) return;
+
       const url = URL.createObjectURL(blob);
       audioUrlRef.current = url;
       setHasAudioBlob(true);
       const audio = new Audio(url);
       audioRef.current = audio;
-      audio.onended = () => setVoiceState("transcript_ready");
-      audio.onerror = () => setVoiceState("transcript_ready");
+      audio.onended = () => {
+        if (runId === ttsRunIdRef.current) setVoiceState(fallbackState);
+      };
+      audio.onerror = () => {
+        if (runId === ttsRunIdRef.current) setVoiceState(fallbackState);
+      };
       await audio.play();
     } catch (err) {
-      setVoiceState("transcript_ready");
+      if (runId !== ttsRunIdRef.current) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setVoiceState(fallbackState);
       setFeedback(err instanceof Error ? err.message : "Could not play confirmation audio.");
+    }
+  }
+
+  function matchConfirmationVoice(raw: string): "confirm" | "edit" | "cancel" | null {
+    const n = raw.trim().toLowerCase().replace(/[.,!?;:"'`।]+/g, "").replace(/\s+/g, " ");
+    if (
+      n === "yes register my complaint" ||
+      n === "yes register" ||
+      n === "confirm and register" ||
+      n === "confirm and register complaint" ||
+      n === "confirm complaint" ||
+      n === "register it" ||
+      n === "yes submit" ||
+      n === "yes" ||
+      n === "అవును ఫిర్యాదు నమోదు చేయండి" ||
+      n === "అవును నమోదు చేయండి" ||
+      n === "అవును సమర్పించండి" ||
+      n === "నమోదు చేయండి" ||
+      n === "అవును"
+    ) {
+      return "confirm";
+    }
+    if (
+      n === "no edit it" ||
+      n === "edit it" ||
+      n === "edit complaint" ||
+      n === "edit" ||
+      n === "వద్దు మార్చండి" ||
+      n === "మార్చండి"
+    ) {
+      return "edit";
+    }
+    if (n === "no cancel" || n === "cancel" || n === "no" || n === "వద్దు రద్దు" || n === "వద్దు" || n === "రద్దు") {
+      return "cancel";
+    }
+    return null;
+  }
+
+  async function runAnalyzeForConfirmation(text: string, langHint?: string | null) {
+    if (!accessToken) return;
+    setConfirmError(null);
+    setRegisteredComplaint(null);
+    setEditingPending(false);
+    setVoiceState("processing");
+    try {
+      const analysis = await analyzeVoiceComplaint(accessToken, {
+        transcript: text,
+        language_code:
+          langHint === "te-IN" || langHint === "en-IN" ? langHint : inputLang,
+      });
+      setPendingAnalysis(analysis);
+      setVoiceState("waiting_for_confirmation");
+      const isTe = analysis.original_language === "te" || /[\u0C00-\u0C7F]/.test(text);
+      const summaryMsg = isTe
+        ? `మీ ఫిర్యాదును గుర్తించాము: ${analysis.department_name}. దయచేసి వివరాలు చూసి "అవును, ఫిర్యాదు నమోదు చేయండి" అని చెప్పండి లేదా బటన్ నొక్కండి.`
+        : `Ready to register under ${analysis.department_name} (${analysis.division_note}). Please review and say "Yes, register my complaint" or click Confirm.`;
+      setTtsPrompt(summaryMsg);
+      setTtsLang(isTe ? "te-IN" : "en-IN");
+      setFeedback(summaryMsg);
+      await playConfirmationAudio(summaryMsg, isTe ? "te-IN" : "en-IN", {
+        restoreState: "waiting_for_confirmation",
+      });
+    } catch (err) {
+      setVoiceState("transcript_ready");
+      setFeedback(
+        err instanceof Error
+          ? `${err.message} You can still edit and submit manually below.`
+          : "Could not analyze complaint automatically. Please review and submit manually.",
+      );
+    }
+  }
+
+  async function handleConfirmRegisterComplaint() {
+    if (!pendingAnalysis || submittingComplaintRef.current) return;
+    if (!accessToken) {
+      setVoiceState("auth_required");
+      setConfirmError("Please sign in first before registering a complaint.");
+      return;
+    }
+    submittingComplaintRef.current = true;
+    setConfirmError(null);
+    setVoiceState("submitting_complaint");
+    try {
+      const created = await api.createComplaint(accessToken, {
+        title_en: pendingAnalysis.original_language === "te" ? undefined : pendingAnalysis.title,
+        description_en: pendingAnalysis.description_en || undefined,
+        description_te: pendingAnalysis.description_te || undefined,
+        original_language: pendingAnalysis.original_language,
+        structured_categories: pendingAnalysis.categories,
+        location_address: pendingAnalysis.detected_location || undefined,
+        area_classification: pendingAnalysis.area_classification,
+        source_channel: "voice",
+        issues: pendingAnalysis.issues.map((iss, idx) => ({
+          category_label: iss.category || pendingAnalysis.categories[idx] || "sanitation",
+          summary_en: iss.description || pendingAnalysis.title,
+          summary_te: pendingAnalysis.description_te || undefined,
+          severity:
+            iss.severity_indicator === "low" ||
+            iss.severity_indicator === "high" ||
+            iss.severity_indicator === "critical"
+              ? iss.severity_indicator
+              : pendingAnalysis.severity,
+        })),
+      });
+      setRegisteredComplaint(created);
+      setPendingAnalysis(null);
+      setEditableTranscript("");
+      setEditingPending(false);
+      setVoiceState("complaint_registered");
+      const isTe = pendingAnalysis.original_language === "te";
+      const okMsg = isTe
+        ? `మీ ఫిర్యాదు విజయవంతంగా నమోదు చేయబడింది. రిఫరెన్స్ నంబర్: ${created.reference_code}.`
+        : `Your complaint has been successfully registered. Reference ID: ${created.reference_code}.`;
+      setFeedback(okMsg);
+      setTtsPrompt(okMsg);
+      setTtsLang(isTe ? "te-IN" : "en-IN");
+      await playConfirmationAudio(okMsg, isTe ? "te-IN" : "en-IN", {
+        restoreState: "complaint_registered",
+      });
+    } catch (err) {
+      // Preserve draft honestly — never show fake success!
+      const msg = err instanceof Error ? err.message : "Database insertion failed.";
+      setConfirmError(msg);
+      setVoiceState("waiting_for_confirmation");
+      setFeedback(`Registration failed: ${msg}. Your complaint draft is preserved — you may retry.`);
+    } finally {
+      submittingComplaintRef.current = false;
     }
   }
 
@@ -150,6 +333,29 @@ export function VoiceAssistant({
     lastFinalRef.current = cleaned;
     latestPartialRef.current = "";
 
+    // 0. If mandatory confirmation screen is open, check verbal confirm / edit / cancel first
+    if (pendingAnalysis) {
+      const verdict = matchConfirmationVoice(cleaned);
+      if (verdict === "confirm") {
+        await handleConfirmRegisterComplaint();
+        return;
+      }
+      if (verdict === "edit") {
+        setEditingPending(true);
+        setVoiceState("waiting_for_confirmation");
+        setFeedback("Edit the complaint details below, then click Confirm & Register.");
+        return;
+      }
+      if (verdict === "cancel") {
+        setPendingAnalysis(null);
+        setEditingPending(false);
+        setConfirmError(null);
+        setVoiceState("idle");
+        setFeedback("Complaint registration cancelled.");
+        return;
+      }
+    }
+
     // 1. Check allowlisted navigation / locale commands first
     const routed = routeVoiceCommand(cleaned);
     if (routed.matched) {
@@ -158,11 +364,16 @@ export function VoiceAssistant({
       return;
     }
 
-    // 2. Otherwise preserve full transcript for citizen review (never auto-submit!)
+    // 2. Otherwise preserve full transcript & run Gemini analysis -> mandatory confirmation screen!
     setPartialTranscript("");
     setEditableTranscript(cleaned);
     setDetectedLang(langHint || detectedLang);
     setVoiceState("transcript_ready");
+
+    if (authStatus === "authenticated" && accessToken) {
+      await runAnalyzeForConfirmation(cleaned, langHint);
+      return;
+    }
 
     const resolvedLang: VoiceInputLanguage =
       langHint === "te-IN" || langHint === "en-IN" ? langHint : inputLang;
@@ -172,7 +383,6 @@ export function VoiceAssistant({
       setTtsPrompt(confirmData.confirmation_text);
       setTtsLang(confirmData.language_code);
       setFeedback(confirmData.confirmation_text);
-      await playConfirmationAudio(confirmData.confirmation_text, confirmData.language_code);
     } catch {
       const fallback =
         resolvedLang === "te-IN"
@@ -326,7 +536,11 @@ export function VoiceAssistant({
       if (result.intentClass === "complaint_description" || result.intentClass === "knowledge_question") {
         // Never treat a civic problem description as an unknown/invalid command!
         if (authStatus === "authenticated" && accessToken) {
-          void sendVoiceTurn(raw);
+          if (result.intentClass === "complaint_description") {
+            void runAnalyzeForConfirmation(raw);
+          } else {
+            void sendVoiceTurn(raw);
+          }
         } else {
           const isTeText = /[\u0C00-\u0C7F]/.test(raw);
           saveVoiceDraft({
@@ -481,6 +695,165 @@ export function VoiceAssistant({
             {detectedLang && <Badge variant="electric">{detectedLang}</Badge>}
           </div>
           <p className="text-base text-[#F4F7FC]">{partialTranscript}</p>
+        </div>
+      )}
+
+      {/* Mandatory Pre-Submission Complaint Confirmation Screen */}
+      {pendingAnalysis && (
+        <div
+          className="w-full max-w-2xl space-y-4 rounded-2xl border-2 border-[#E6B85C]/70 bg-[#0B172A]/95 p-5 text-left"
+          role="region"
+          aria-label="Complaint confirmation"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Badge variant="gold">Confirm Before Registering</Badge>
+            <Badge variant="electric">
+              {pendingAnalysis.analysis_source === "gemini" ? "Gemini Analyzed" : "Draft Extracted"}
+            </Badge>
+          </div>
+          {editingPending ? (
+            <div className="space-y-3">
+              <label className="block text-xs font-semibold text-[#A9B8CC]">
+                Title
+                <input
+                  value={pendingAnalysis.title}
+                  onChange={(e) =>
+                    setPendingAnalysis({ ...pendingAnalysis, title: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#36C5F0]/35 bg-[#07111F] px-3 py-2 text-sm text-[#F4F7FC]"
+                />
+              </label>
+              <label className="block text-xs font-semibold text-[#A9B8CC]">
+                Description
+                <textarea
+                  rows={3}
+                  value={
+                    pendingAnalysis.original_language === "te"
+                      ? pendingAnalysis.description_te ?? pendingAnalysis.original_transcript
+                      : pendingAnalysis.description_en ?? pendingAnalysis.original_transcript
+                  }
+                  onChange={(e) =>
+                    setPendingAnalysis({
+                      ...pendingAnalysis,
+                      ...(pendingAnalysis.original_language === "te"
+                        ? { description_te: e.target.value }
+                        : { description_en: e.target.value }),
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#36C5F0]/35 bg-[#07111F] px-3 py-2 text-sm text-[#F4F7FC]"
+                />
+              </label>
+              <label className="block text-xs font-semibold text-[#A9B8CC]">
+                Location / Village / Ward
+                <input
+                  value={pendingAnalysis.detected_location ?? ""}
+                  onChange={(e) =>
+                    setPendingAnalysis({ ...pendingAnalysis, detected_location: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#36C5F0]/35 bg-[#07111F] px-3 py-2 text-sm text-[#F4F7FC]"
+                />
+              </label>
+            </div>
+          ) : (
+            <dl className="grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-[#A9B8CC]">Recognized Complaint</dt>
+                <dd className="font-semibold text-[#F4F7FC]">{pendingAnalysis.title}</dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-[#A9B8CC]">Description</dt>
+                <dd className="text-[#F4F7FC]">
+                  {pendingAnalysis.description_te || pendingAnalysis.description_en || pendingAnalysis.original_transcript}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[#A9B8CC]">Detected Location</dt>
+                <dd className="text-[#F4F7FC]">{pendingAnalysis.detected_location || "Not specified (confirm via Edit)"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[#A9B8CC]">Category &amp; Severity</dt>
+                <dd className="text-[#F4F7FC]">
+                  {pendingAnalysis.categories.join(", ")} ·{" "}
+                  <span className="uppercase text-[#E6B85C]">{pendingAnalysis.severity}</span>
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-[#A9B8CC]">Selected Department &amp; Division ({pendingAnalysis.mapping_status})</dt>
+                <dd className="font-medium text-[#36C5F0]">
+                  Dept {pendingAnalysis.department_code} — {pendingAnalysis.department_name} ·{" "}
+                  {pendingAnalysis.division_note}
+                </dd>
+              </div>
+            </dl>
+          )}
+          {confirmError && (
+            <p role="alert" className="rounded-lg border border-rose-400/50 bg-rose-950/50 px-3 py-2 text-xs text-rose-100">
+              {confirmError}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <Button
+              type="button"
+              variant="gold"
+              size="lg"
+              disabled={voiceState === "submitting_complaint"}
+              onClick={() => void handleConfirmRegisterComplaint()}
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {voiceState === "submitting_complaint"
+                  ? "Submitting…"
+                  : "CONFIRM AND REGISTER COMPLAINT"}
+              </span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setEditingPending((v) => !v)}
+            >
+              <span>{editingPending ? "DONE EDITING" : "EDIT COMPLAINT"}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setPendingAnalysis(null);
+                setEditingPending(false);
+                setConfirmError(null);
+                setVoiceState(liveSttAvailable ? "idle" : "unavailable");
+                setFeedback("Complaint registration cancelled.");
+              }}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+              <span>CANCEL</span>
+            </Button>
+          </div>
+          <p className="text-[11px] text-[#A9B8CC]">
+            Voice confirmation: &ldquo;Yes, register my complaint.&rdquo; / &ldquo;అవును, ఫిర్యాదు నమోదు చేయండి.&rdquo;
+          </p>
+        </div>
+      )}
+
+      {registeredComplaint && (
+        <div
+          className="w-full max-w-2xl space-y-2 rounded-2xl border border-emerald-400/50 bg-emerald-950/35 p-5 text-left"
+          role="status"
+        >
+          <p className="text-base font-bold text-emerald-200">
+            Your complaint has been successfully registered.
+          </p>
+          <p className="text-sm text-[#F4F7FC]">
+            Reference ID:{" "}
+            <strong className="font-mono text-[#36C5F0]">{registeredComplaint.reference_code}</strong>
+          </p>
+          <Link
+            href="/citizen/complaints"
+            className="inline-block text-xs font-semibold text-[#E6B85C] hover:underline"
+          >
+            View in My Complaints →
+          </Link>
         </div>
       )}
 

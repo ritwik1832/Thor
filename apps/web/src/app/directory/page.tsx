@@ -461,7 +461,9 @@ export default function OfflineDirectoryPage() {
                           ? "Verified Public Helpline"
                           : contact.verification_status === "admin_verified"
                             ? "Admin Verified (Local)"
-                            : "Unverified / Pending"}
+                            : contact.verification_status === "demo_placeholder"
+                              ? "DEMO CONTACT – NOT A REAL HELPLINE"
+                              : "Unverified / Pending"}
                       </Badge>
                     </div>
                     <h2 className="text-lg font-bold text-[#F4F7FC]">
@@ -482,13 +484,23 @@ export default function OfflineDirectoryPage() {
                   </div>
 
                   <div className="flex items-center justify-between gap-3 border-t border-[#36C5F0]/15 pt-3">
-                    <a
-                      href={sanitizeTelHref(contact.phone)}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#E6B85C] px-4 py-2 text-sm font-bold text-[#07111F] hover:bg-[#f0c774] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#36C5F0]"
-                    >
-                      <Phone className="h-4 w-4" aria-hidden="true" />
-                      <span>{contact.phone}</span>
-                    </a>
+                    {contact.is_demo || contact.verification_status === "demo_placeholder" ? (
+                      <span
+                        aria-disabled="true"
+                        className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#E6B85C]/45 bg-[#E6B85C]/10 px-4 py-2 text-sm font-mono font-semibold text-[#E6B85C] cursor-not-allowed"
+                      >
+                        <Phone className="h-4 w-4 opacity-60" aria-hidden="true" />
+                        <span>{contact.phone} (Not dialable)</span>
+                      </span>
+                    ) : (
+                      <a
+                        href={sanitizeTelHref(contact.phone)}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#E6B85C] px-4 py-2 text-sm font-bold text-[#07111F] hover:bg-[#f0c774] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#36C5F0]"
+                      >
+                        <Phone className="h-4 w-4" aria-hidden="true" />
+                        <span>{contact.phone}</span>
+                      </a>
+                    )}
                     {role === "admin" && !contact.is_national_helpline && (
                       <button
                         type="button"

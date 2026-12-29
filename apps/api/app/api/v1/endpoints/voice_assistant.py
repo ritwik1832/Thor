@@ -16,6 +16,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agents.issue_understanding import run_issue_understanding
+from app.agents.jurisdiction_agent import run_jurisdiction_lookup
 from app.agents.orchestrator import build_thor_graph
 from app.core.config import Settings, get_settings
 from app.core.security import AuthenticatedUser, get_current_user
@@ -94,6 +96,152 @@ def _infer_area_from_text(text: str, current: str) -> Literal["urban", "rural", 
     if any(w in low for w in ("ward", "city", "town", "municipal", "వార్డు", "నగరం", "పట్టణం")):
         return "urban"
     return current if current in ("urban", "rural") else "unknown"  # type: ignore[return-value]
+
+
+class VoiceAnalyzeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    transcript: str = Field(min_length=1, max_length=8000)
+    language_code: Literal["auto", "te-IN", "en-IN"] = "auto"
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    location_hint: str | None = Field(default=None, max_length=240)
+    area_hint: Literal["urban", "rural", "unknown"] = "unknown"
+
+
+class VoiceAnalyzeResponse(BaseModel):
+    title: str
+    description_en: str | None = None
+    description_te: str | None = None
+    original_transcript: str
+    original_language: Literal["en", "te", "mixed"]
+    categories: list[str]
+    issues: list[dict[str, Any]]
+    detected_location: str | None = None
+    area_classification: Literal["urban", "rural", "unknown"]
+    severity: Literal["low", "medium", "high", "critical"]
+    department_code: int
+    department_name: str
+    division_note: str
+    mapping_status: str = "provisional"
+    analysis_source: str
+    needs_citizen_confirmation: bool = True
+
+
+_DIVISION_BY_CATEGORY: dict[str, str] = {
+    "drainage": "Sanitation & Drainage Division",
+    "sewage": "Sewerage & Underground Drainage Division",
+    "garbage": "Solid Waste Management Division",
+    "sanitation": "Public Sanitation Division",
+    "streetlight": "Street Lighting & Electrical Wing",
+    "road_damage": "Roads & Infrastructure Division",
+    "drinking_water": "Drinking Water / Rural Water Supply Division",
+    "stagnant_water": "Environmental & Vector-Control Health Wing",
+    "public_health": "Public Health Inspection Wing",
+}
+
+_CAT_TO_SLUG: dict[str, str] = {
+    "garbage": "garbage-collection",
+    "drainage": "drainage",
+    "sewage": "sewage",
+    "road_damage": "road-damage",
+    "streetlight": "streetlights",
+    "drinking_water": "drinking-water",
+    "stagnant_water": "stagnant-water",
+    "sanitation": "sanitation",
+    "public_health": "public-health-inspection",
+}
+
+
+@router.post(
+    "/analyze",
+    response_model=VoiceAnalyzeResponse,
+    summary="Analyze spoken/typed complaint with Gemini + Agents 2 & 3 (never auto-submits)",
+)
+async def voice_analyze_complaint(
+    payload: VoiceAnalyzeRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> VoiceAnalyzeResponse:
+    """Extract structured complaint details for the mandatory citizen confirmation screen."""
+    _ = user  # Authenticated user required to protect Gemini quota
+    transcript = payload.transcript.strip()
+    is_te = any("\u0c00" <= ch <= "\u0c7f" for ch in transcript)
+    has_latin = any("a" <= ch.lower() <= "z" for ch in transcript)
+    orig_lang: Literal["en", "te", "mixed"] = (
+        "mixed" if (is_te and has_latin) else ("te" if is_te else "en")
+    )
+
+    llm = GeminiLlmService(settings) if settings.gemini_configured else None
+    extracted = run_issue_understanding(transcript, llm_service=llm)
+    area_hint = _infer_area_from_text(transcript, payload.area_hint)
+    jurisdiction = run_jurisdiction_lookup(
+        issues=extracted.issues,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        area_hint=area_hint,
+    )
+
+    primary_issue = extracted.issues[0] if extracted.issues else None
+    primary_cat = primary_issue.category if primary_issue else "general_civic"
+    primary_dept = (
+        jurisdiction.responsible_departments[0]
+        if jurisdiction.responsible_departments
+        else None
+    )
+    dept_code = primary_dept.department_code if primary_dept else 12
+    dept_name = (
+        primary_dept.department_name if primary_dept else "Panchayat Raj & Rural Development"
+    )
+    division_note = _DIVISION_BY_CATEGORY.get(primary_cat, "General Civic Services Division")
+
+    severity_map: dict[str, Literal["low", "medium", "high", "critical"]] = {
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "critical": "critical",
+    }
+    sev = severity_map.get(
+        primary_issue.severity_indicator if primary_issue else "medium",
+        "medium",
+    )
+
+    slugs = []
+    for iss in extracted.issues:
+        slug = _CAT_TO_SLUG.get(iss.category)
+        if slug and slug not in slugs:
+            slugs.append(slug)
+
+    title_text = (
+        primary_issue.description[:120]
+        if primary_issue and primary_issue.description
+        else transcript[:120]
+    )
+    desc_en = (
+        "; ".join(i.description for i in extracted.issues if i.description)
+        if extracted.issues
+        else (None if is_te and not has_latin else transcript)
+    )
+    desc_te = transcript if is_te else None
+
+    return VoiceAnalyzeResponse(
+        title=title_text,
+        description_en=desc_en or None,
+        description_te=desc_te,
+        original_transcript=transcript,
+        original_language=orig_lang,
+        categories=slugs or ["sanitation"],
+        issues=[i.model_dump() for i in extracted.issues],
+        detected_location=extracted.reported_location or payload.location_hint or None,
+        area_classification=jurisdiction.area_classification,
+        severity=sev,
+        department_code=dept_code,
+        department_name=dept_name,
+        division_note=division_note,
+        mapping_status="provisional",
+        analysis_source=extracted.analysis_source,
+        needs_citizen_confirmation=True,
+    )
 
 
 @router.post(

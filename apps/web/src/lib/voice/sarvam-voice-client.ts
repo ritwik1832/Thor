@@ -110,11 +110,55 @@ export async function converseWithThorVoice(
   return (await res.json()) as VoiceConversePayload;
 }
 
+export interface VoiceAnalyzePayload {
+  title: string;
+  description_en: string | null;
+  description_te: string | null;
+  original_transcript: string;
+  original_language: "en" | "te" | "mixed";
+  categories: string[];
+  issues: Array<{ category: string; description: string; severity_indicator?: string }>;
+  detected_location: string | null;
+  area_classification: "urban" | "rural" | "unknown";
+  severity: "low" | "medium" | "high" | "critical";
+  department_code: number;
+  department_name: string;
+  division_note: string;
+  mapping_status: string;
+  analysis_source: string;
+  needs_citizen_confirmation: boolean;
+}
+
+export async function analyzeVoiceComplaint(
+  accessToken: string,
+  body: {
+    transcript: string;
+    language_code: VoiceInputLanguage;
+    location_hint?: string | null;
+    area_hint?: "urban" | "rural" | "unknown";
+  },
+): Promise<VoiceAnalyzePayload> {
+  const res = await fetch(`${publicEnv.apiUrl}/api/v1/voice/analyze`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new Error(errBody?.detail ? String(errBody.detail) : `Analysis failed (HTTP ${res.status}).`);
+  }
+  return (await res.json()) as VoiceAnalyzePayload;
+}
+
 export async function synthesizeVoiceSpeech(
   accessToken: string,
   text: string,
   languageCode: "te-IN" | "en-IN",
   pace = 1.0,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const res = await fetch(`${publicEnv.apiUrl}/api/v1/voice/speak`, {
     method: "POST",
@@ -128,6 +172,7 @@ export async function synthesizeVoiceSpeech(
       pace,
       speech_sample_rate: 22050,
     }),
+    signal,
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => null);

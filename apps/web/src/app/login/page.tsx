@@ -88,6 +88,21 @@ export default function LoginPage() {
             </div>
           )}
 
+          <div className="mb-5 grid grid-cols-2 gap-2 text-center text-xs font-semibold">
+            <a
+              href="/citizen/login"
+              className="rounded-lg border border-[#36C5F0]/40 bg-[#101D30] py-2 text-[#36C5F0] hover:bg-[#36C5F0]/15"
+            >
+              Citizen Login →
+            </a>
+            <a
+              href="/officer/login"
+              className="rounded-lg border border-[#E6B85C]/40 bg-[#101D30] py-2 text-[#E6B85C] hover:bg-[#E6B85C]/15"
+            >
+              Officer / Admin →
+            </a>
+          </div>
+
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === "signup" && (
               <div>

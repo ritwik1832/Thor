@@ -40,7 +40,7 @@ class GeminiLlmService:
     ) -> None:
         self._settings = settings
         self._client = client
-        self._model = model or (settings.gemini_model if settings else "gemini-2.5-flash")
+        self._model = model or (settings.gemini_model if settings else "gemini-3.5-flash-lite")
 
     @property
     def model_name(self) -> str:

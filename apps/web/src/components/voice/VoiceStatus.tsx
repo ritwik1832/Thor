@@ -11,6 +11,7 @@ export function VoiceStatus({ state }: { state: VoiceState }) {
     state === "response_ready" ||
     state === "transcript_ready" ||
     state === "command_completed" ||
+    state === "complaint_registered" ||
     state === "completed"
       ? "success"
       : state === "error" ||
@@ -22,6 +23,8 @@ export function VoiceStatus({ state }: { state: VoiceState }) {
         ? "offline"
         : state === "unavailable" ||
             state === "processing" ||
+            state === "waiting_for_confirmation" ||
+            state === "submitting_complaint" ||
             state === "executing_command" ||
             state === "requesting_permission" ||
             state === "connecting"

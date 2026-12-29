@@ -66,28 +66,37 @@ export function HeroSection({ copy }: { copy: LandingCopy["hero"] }) {
             {copy.description}
           </p>
 
-          <div className="mt-9 flex flex-col items-center justify-center gap-4 sm:flex-row">
-            <a href="/citizen/home" className={cn(buttonVariants({ variant: "gold", size: "lg" }), "w-full sm:w-auto")}>
-              <span>Open Citizen Voice Portal</span>
+          <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row sm:flex-wrap">
+            <a href="/citizen/login" className={cn(buttonVariants({ variant: "gold", size: "lg" }), "w-full sm:w-auto")}>
+              <span>Citizen Login</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </a>
             <a
-              href="/thor/command-center"
+              href="/officer/login"
+              className={cn(buttonVariants({ variant: "primary", size: "lg" }), "w-full sm:w-auto")}
+            >
+              <span>Government Officer Login</span>
+            </a>
+            <a
+              href="/officer/login?mode=admin"
               className={cn(buttonVariants({ variant: "outline", size: "lg" }), "w-full sm:w-auto")}
             >
               <Layers className="h-4 w-4 text-sky-300" aria-hidden="true" />
-              <span>THOR Command Centre</span>
+              <span>Administrator Login</span>
             </a>
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#A9B8CC]">
+            <a href="/citizen/home" className="hover:text-[#36C5F0] underline-offset-4 hover:underline">
+              Voice Portal
+            </a>
+            <a href="/directory" className="hover:text-[#E6B85C] underline-offset-4 hover:underline">
+              Offline Helpline Directory
+            </a>
+            <a href="/thor/command-center" className="hover:text-[#36C5F0] underline-offset-4 hover:underline">
+              THOR Command Centre
+            </a>
             <a href="/officer/dashboard" className="hover:text-[#36C5F0] underline-offset-4 hover:underline">
               Officer Dashboard
-            </a>
-            <a href="/citizen/report" className="hover:text-[#E6B85C] underline-offset-4 hover:underline">
-              Report an Issue
-            </a>
-            <a href="/login" className="hover:text-[#36C5F0] underline-offset-4 hover:underline">
-              Sign In (Supabase Auth)
             </a>
           </div>
 

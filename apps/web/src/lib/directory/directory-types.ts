@@ -11,6 +11,7 @@ export type DirectoryCategory =
 export type VerificationStatus =
   | "verified_public_helpline"
   | "admin_verified"
+  | "demo_placeholder"
   | "unverified"
   | "pending_entry";
 
@@ -28,6 +29,7 @@ export interface DirectoryContact {
   verification_status: VerificationStatus;
   source_note: string;
   is_national_helpline?: boolean;
+  is_demo?: boolean;
   updated_at: string;
 }
 
