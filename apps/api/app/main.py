@@ -53,7 +53,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=runtime_settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["*"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "X-Request-ID",
+            "X-GovConnect-Signature",
+        ],
     )
 
     @app.middleware("http")
@@ -66,6 +72,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         duration_ms = (time.perf_counter() - start) * 1000
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = (
+            "geolocation=(self), microphone=(self), camera=(self)"
+        )
         logger.info(
             "%s %s -> %s (%.2f ms) [req_id=%s]",
             request.method,
