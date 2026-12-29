@@ -1,68 +1,51 @@
 # PRAJAVOICE 360
 
-> **Voice-First Autonomous Urban–Rural Governance & Community Health Intelligence Platform**  
+> **One Voice. Connected Governance.**  
+> Voice-First Autonomous Urban–Rural Governance & Community Health Intelligence Platform  
 > Built by **Team Thor** · Category: **Agentic AI — Voice Agent**
 
-**ప్రజావాయిస్ 360** — Connecting citizens with urban, rural, and public-health authorities through accessible, multilingual (Telugu & English) voice intelligence and human-approved governance workflows.
+**ప్రజావాయిస్ 360** connects Telugu- and English-speaking urban and rural citizens with municipal, Panchayat, and public-health authorities through one accessible voice interaction backed by a 9-agent LangGraph architecture, privacy-preserving geospatial intelligence, and human-in-the-loop governance.
 
-> **Phase 1 Status:** Foundation established. Live AI orchestration (Google Gemini + LangGraph), voice processing (Sarvam AI STT/TTS), database schemas (Supabase PostgreSQL / PostGIS / pgvector), and officer approval consoles are planned for subsequent phases. **No mock AI functionality or simulated government integrations are represented as live.**
+> **Honest Integration Status:** Development Phases 1–14 are complete and verified by automated tests (`70/70` backend pytest, `21/21` frontend Vitest, `13` built Next.js routes). Official government portal APIs are **not connected** — **GOVCONNECT 360 runs in labeled `DEMO` mock mode (`GOVCONNECT_MODE=mock`)**. Paid fine-tuning is **locked (`ENABLE_FINE_TUNING=false`)**.
 
 ---
 
-## Monorepo Structure
+## Key Features
+- **Voice-First Rural UX:** Natural Telugu, English, and code-mixed speech intake (`saaras:v4` STT / `bulbul:v4-flash` TTS), verbal follow-ups, and explicit YES/NO consent — zero mandatory typing or citizen PDF uploads.
+- **9 Specialized Agents:** Voice, Issue Understanding, PostGIS Jurisdiction, Community Intelligence, Public Health Risk (non-diagnostic), Action Planning, Resolution Monitoring, GOVCONNECT 360, and Optional Vision Intelligence.
+- **Privacy-Preserving Geo-AI:** Projected metric UTM DBSCAN (`EPSG:32644`), Leaflet interactive heatmap suppressing cells with `< 5` distinct reports, and 5-factor duplicate detection (never auto-merges).
+- **EXIF/GPS-Safe Optional Vision:** Validates JPEG/PNG/WebP magic bytes + Pillow decode, rejects PDFs/spoofed files, and strips all EXIF/GPS metadata server-side.
+- **Audited Lifecycle & Escalation:** Finite-state machine enforcing officer confirmation + evidence before closure; 8 SLA/stall/reopen signals with human-gated escalation.
+- **THOR Model Lab & Demo Control:** Reproducible baseline evaluation, PII-redacted datasets, zero-leakage splits, locked Vertex AI SFT JSONL validation, and admin-only demo reset (`/admin/demo-control`).
+
+---
+
+## Architecture
+See [submission/diagrams/SYSTEM_ARCHITECTURE.md](submission/diagrams/SYSTEM_ARCHITECTURE.md) and the full [Hackathon Submission Package](submission/README.md).
 
 ```text
-.
-├── apps/
-│   ├── web/                    # Next.js (App Router), React, TypeScript, Tailwind CSS, shadcn/ui
-│   └── api/                    # Python, FastAPI, Pydantic backend service
-├── infra/
-│   └── supabase/
-│       ├── migrations/         # Future SQL migrations (PostgreSQL, PostGIS, pgvector)
-│       └── seeds/              # Future development seed scripts
-├── docs/                       # Architecture & phase documentation
-├── scripts/                    # Local setup & verification PowerShell helpers
-├── .github/
-│   └── workflows/ci.yml        # Automated CI for backend & frontend
-├── .env.example                # Reference environment variables (no secrets)
-├── .gitignore                  # Git ignore rules
-├── AGENTS.md                   # Engineering & safety guidelines
-└── README.md
+apps/web/                     Next.js 16 + React 19 + TypeScript + Tailwind + Leaflet (Vercel config)
+apps/api/                     FastAPI + LangGraph + google-genai + Sarvam + Pillow (Cloud Run Dockerfile)
+infra/supabase/migrations/    12 SQL migrations (PostgreSQL + PostGIS + pgvector* + RLS + Storage)
+docs/                         Technical, security, evaluation, and demo documentation
+submission/                   Complete competition submission package & pitch deck outline
+presentation/                 Pitch source outline
 ```
-
----
-
-## Planned Technology Stack
-
-| Layer | Technology | Phase 1 Status |
-|---|---|---|
-| Frontend | Next.js, React, TypeScript, Tailwind CSS, shadcn/ui | Implemented |
-| Backend | Python 3.13, FastAPI, Pydantic, Uvicorn | Implemented |
-| AI Orchestration | Google Gemini API, LangGraph | Planned (Phase 2+) |
-| Voice | Sarvam AI STT & TTS (Telugu & English) | Planned (Phase 2+) |
-| Database & Auth | Supabase PostgreSQL, PostGIS, pgvector, Auth, Storage | Planned (Phase 2+) |
-| Testing & CI | pytest, Vitest, Testing Library, Ruff, ESLint, GitHub Actions | Implemented |
 
 ---
 
 ## Quick Start
 
-### Prerequisites
-- **Node.js** 20+ (tested on v24.19.0) and **npm**
-- **Python** 3.11+ (tested on 3.13.1 via `py -3.13`)
-- **Git**
-
-### 1. Environment Setup
-
-Copy the example environment files (never commit real `.env` files):
-
+### 1. Environment Variables
+Copy templates (never commit real `.env` files):
 ```powershell
 Copy-Item apps/api/.env.example apps/api/.env
 Copy-Item apps/web/.env.example apps/web/.env.local
 ```
+- **Backend only (`apps/api/.env`):** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `VISION_MODEL`, `SARVAM_API_KEY`, `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_TELUGU_SPEAKER`, `SARVAM_TTS_ENGLISH_SPEAKER`, `GOVCONNECT_MODE=mock`, `ENABLE_FINE_TUNING=false`, `ALLOW_PAID_TUNING_JOBS=false`.
+- **Frontend public only (`apps/web/.env.local`):** `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 
-### 2. Backend (`apps/api`)
-
+### 2. Run Backend (`apps/api`)
 ```powershell
 cd apps/api
 py -3.13 -m venv .venv
@@ -70,58 +53,27 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
 ```
 
-> On macOS/Linux, use `python3 -m venv .venv` and `./.venv/bin/uvicorn app.main:app --reload --port 8000`.
-
-Verify health endpoint:
-- http://localhost:8000/health
-- http://localhost:8000/api/v1/health
-- Interactive OpenAPI docs: http://localhost:8000/docs
-
-### 3. Frontend (`apps/web`)
-
+### 3. Run Frontend (`apps/web`)
 ```powershell
 cd apps/web
-npm install
-npm run dev
+npm.cmd install
+npm.cmd run dev
 ```
 
-> Note for Windows PowerShell users: if script execution policy blocks `npm`, use `npm.cmd` and `npx.cmd`.
-
-Open http://localhost:3000 in your browser.
-
----
-
-## Automated Checks
-
-Run checks individually or via [`scripts/run-checks.ps1`](scripts/run-checks.ps1):
-
+### 4. Automated Verification
 ```powershell
 # Backend
-cd apps/api
-.\.venv\Scripts\ruff.exe check .
-.\.venv\Scripts\pytest.exe
+cd apps/api; .\.venv\Scripts\ruff.exe check .; .\.venv\Scripts\pytest.exe -v
 
 # Frontend
-cd apps/web
-npm.cmd run lint
-npx.cmd tsc --noEmit
-npm.cmd test
-npm.cmd run build
+cd apps/web; npm.cmd run lint; npx.cmd tsc --noEmit; npm.cmd test; npm.cmd run build
 ```
 
 ---
 
-## Governance & Safety Principles
+## Security & Current Limitations
+- **Strict secret isolation:** No private keys in `apps/web` or Git history; RLS enabled on every table with zero `USING (true)` policies.
+- **No fabricated claims:** Public-health alerts never diagnose diseases or declare outbreaks; `GOVCONNECT` mock references always carry `DEMO-` prefixes.
+- **Open live prerequisites:** Remote Supabase migrations (`000100`–`001200`) pending push, `GEMINI_API_KEY` verification/rotation needed, `SARVAM_TTS_*_SPEAKER` IDs unset, live Telugu human audio WER and rural usability sessions pending.
 
-- **Human-in-the-loop**: Every official government action must require explicit human officer approval.
-- **Honest status reporting**: Service readiness endpoints report unconfigured integrations accurately as `not_configured`.
-- **Secret isolation**: Private keys (`GEMINI_API_KEY`, `SARVAM_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) belong only in `apps/api/.env` and are never exposed to `apps/web`.
-- **Original branding**: Inspired by mythic storm-and-horizon command aesthetics without copyrighted logos or character artwork.
-
----
-
-## Documentation
-
-- [Architecture Overview](docs/architecture.md)
-- [Phase 1 Foundation Scope](docs/phase-1-foundation.md)
-- [Engineering & Agent Guidelines](AGENTS.md)
+See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) and [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md).
