@@ -62,6 +62,54 @@ export async function requestVoiceConfirmation(
   return (await res.json()) as VoiceConfirmationPayload;
 }
 
+export interface VoiceConversePayload {
+  session_id: string;
+  state:
+    | "needs_location"
+    | "awaiting_consent"
+    | "submitted_demo"
+    | "cancelled"
+    | "status_reported"
+    | "knowledge_answered";
+  spoken_text: string;
+  spoken_language: "te-IN" | "en-IN";
+  requires_consent: boolean;
+  is_simulated: boolean;
+  disclaimer: string;
+  extracted_issues: Array<{ category: string; description: string }>;
+  responsible_department?: string | null;
+  provider_code?: string | null;
+  submission_id?: string | null;
+  reference_id?: string | null;
+  external_status?: string | null;
+  follow_up_questions: string[];
+  persisted_to_supabase: boolean;
+}
+
+export async function converseWithThorVoice(
+  accessToken: string,
+  body: {
+    transcript: string;
+    language_code: VoiceInputLanguage;
+    session_id?: string | null;
+    location_hint?: string | null;
+  },
+): Promise<VoiceConversePayload> {
+  const res = await fetch(`${publicEnv.apiUrl}/api/v1/voice/converse`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new Error(errBody?.detail ? String(errBody.detail) : `HTTP ${res.status}`);
+  }
+  return (await res.json()) as VoiceConversePayload;
+}
+
 export async function synthesizeVoiceSpeech(
   accessToken: string,
   text: string,

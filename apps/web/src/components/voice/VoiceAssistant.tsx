@@ -13,11 +13,13 @@ import { VoiceTranscript } from "@/components/voice/VoiceTranscript";
 import { useAuth } from "@/lib/auth/auth-context";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
+  converseWithThorVoice,
   fetchVoiceStatus,
   LiveVoiceSession,
   requestVoiceConfirmation,
   saveVoiceDraft,
   synthesizeVoiceSpeech,
+  type VoiceConversePayload,
 } from "@/lib/voice/sarvam-voice-client";
 import { defaultVoiceAdapter } from "@/lib/voice/voice-adapter";
 import { routeVoiceCommand } from "@/lib/voice/voice-command-router";
@@ -56,6 +58,8 @@ export function VoiceAssistant({
   const [ttsPrompt, setTtsPrompt] = useState<string | null>(null);
   const [ttsLang, setTtsLang] = useState<"te-IN" | "en-IN">("en-IN");
   const [hasAudioBlob, setHasAudioBlob] = useState(false);
+  const [conversationSessionId, setConversationSessionId] = useState<string | null>(null);
+  const [converseReply, setConverseReply] = useState<VoiceConversePayload | null>(null);
 
   const liveSttAvailable = Boolean(backendStatus?.stt_configured || adapter.isAvailable);
   const isStreaming =
@@ -254,12 +258,41 @@ export function VoiceAssistant({
     setVoiceState(liveSttAvailable ? "idle" : "unavailable");
   }
 
+  async function sendVoiceTurn(text: string) {
+    if (!accessToken) {
+      setFeedback("Please sign in first to start the voice-first government assistant.");
+      return;
+    }
+    try {
+      setVoiceState("processing");
+      const reply = await converseWithThorVoice(accessToken, {
+        transcript: text,
+        language_code: inputLang,
+        session_id: conversationSessionId,
+      });
+      setConversationSessionId(reply.session_id);
+      setConverseReply(reply);
+      setTtsPrompt(reply.spoken_text);
+      setTtsLang(reply.spoken_language);
+      setFeedback(reply.spoken_text);
+      setVoiceState(reply.state === "submitted_demo" ? "completed" : "transcript_ready");
+      await playConfirmationAudio(reply.spoken_text, reply.spoken_language);
+    } catch (err) {
+      setVoiceState("error");
+      setFeedback(err instanceof Error ? err.message : "Could not reach voice assistant.");
+    }
+  }
+
   function handleCommand(raw: string) {
     setVoiceState("processing");
     setLastInput(raw);
     const result = routeVoiceCommand(raw);
 
     if (!result.matched) {
+      if (authStatus === "authenticated" && accessToken && converseReply?.requires_consent) {
+        void sendVoiceTurn(raw);
+        return;
+      }
       setVoiceState("error");
       setFeedback(t.voice.unknownCommand);
       return;
@@ -381,9 +414,14 @@ export function VoiceAssistant({
             className="w-full rounded-xl border border-[#36C5F0]/35 bg-[#101D30] p-3 text-base text-[#F4F7FC] focus-visible:border-[#36C5F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#36C5F0]/60"
           />
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="gold" size="sm" onClick={handleConfirmDraft}>
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              <span>Confirm & Draft Complaint</span>
+            {authStatus === "authenticated" && accessToken && (
+              <Button type="button" variant="gold" size="sm" onClick={() => void sendVoiceTurn(editableTranscript)}>
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                <span>Send to THOR Voice Assistant</span>
+              </Button>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={handleConfirmDraft}>
+              <span>Edit in Form (Optional)</span>
             </Button>
             {(hasAudioBlob || ttsPrompt) && (
               <Button type="button" variant="outline" size="sm" onClick={handleReplayAudio}>
@@ -400,6 +438,52 @@ export function VoiceAssistant({
               <span>Cancel</span>
             </Button>
           </div>
+        </div>
+      )}
+
+      {converseReply && (
+        <div
+          className="w-full max-w-2xl space-y-3 rounded-2xl border border-[#36C5F0]/45 bg-[#0E1E36]/90 p-5 text-left"
+          aria-live="polite"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Badge variant={converseReply.is_simulated ? "gold" : "electric"}>
+              {converseReply.is_simulated
+                ? "SIMULATED DEMO — NOT OFFICIAL"
+                : "Verified Service Answer"}
+            </Badge>
+            {converseReply.reference_id && (
+              <span className="font-mono text-xs font-bold text-[#36C5F0]">
+                {converseReply.reference_id}
+              </span>
+            )}
+          </div>
+          <p className="text-base leading-relaxed text-[#F4F7FC]">{converseReply.spoken_text}</p>
+          {converseReply.external_status && (
+            <p className="text-xs font-semibold text-[#E6B85C]">
+              Status: {converseReply.external_status}
+            </p>
+          )}
+          {converseReply.requires_consent && (
+            <div className="flex flex-wrap gap-3 pt-1">
+              <Button
+                type="button"
+                variant="gold"
+                size="lg"
+                onClick={() => void sendVoiceTurn(converseReply.spoken_language === "te-IN" ? "అవును" : "YES")}
+              >
+                {converseReply.spoken_language === "te-IN" ? "అవును — సమర్పించండి" : "YES — Submit"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                onClick={() => void sendVoiceTurn(converseReply.spoken_language === "te-IN" ? "వద్దు" : "NO")}
+              >
+                {converseReply.spoken_language === "te-IN" ? "వద్దు — రద్దు" : "NO — Cancel"}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
