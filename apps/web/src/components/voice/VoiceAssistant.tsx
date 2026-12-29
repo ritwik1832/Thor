@@ -41,8 +41,8 @@ export function VoiceAssistant({
   compact = false,
 }: VoiceAssistantProps) {
   const router = useRouter();
-  const { setLocale, t } = useLocale();
-  const { accessToken, status: authStatus } = useAuth();
+  const { locale, setLocale, t } = useLocale();
+  const { accessToken, role, status: authStatus } = useAuth();
 
   const sessionRef = useRef<LiveVoiceSession | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -290,6 +290,27 @@ export function VoiceAssistant({
     const result = routeVoiceCommand(raw);
 
     if (!result.matched) {
+      if (result.intentClass === "complaint_description" || result.intentClass === "knowledge_question") {
+        // Never treat a civic problem description as an unknown/invalid command!
+        if (authStatus === "authenticated" && accessToken) {
+          void sendVoiceTurn(raw);
+        } else {
+          const isTeText = /[\u0C00-\u0C7F]/.test(raw);
+          saveVoiceDraft({
+            transcript: raw.trim(),
+            languageCode: isTeText ? "te-IN" : "en-IN",
+            confirmedAt: new Date().toISOString(),
+          });
+          setEditableTranscript(raw.trim());
+          setVoiceState("transcript_ready");
+          setFeedback(
+            isTeText
+              ? "మీ ఫిర్యాదును నమోదు చేయడానికి సిద్ధంగా ఉంచాము. దయచేసి నిర్ధారించండి."
+              : "Prepared your complaint draft. Please review and confirm.",
+          );
+        }
+        return;
+      }
       if (authStatus === "authenticated" && accessToken && converseReply?.requires_consent) {
         void sendVoiceTurn(raw);
         return;
@@ -299,10 +320,26 @@ export function VoiceAssistant({
       return;
     }
 
+    // Strict RBAC guard — never allow citizens to navigate to protected officer pages via voice
+    if (result.requiresOfficerRole && role !== "officer" && role !== "admin") {
+      setVoiceState("error");
+      setFeedback(
+        locale === "te"
+          ? "అనుమతి నిరాకరించబడింది — ఈ కమాండ్ అధికారులకు మాత్రమే."
+          : "Access denied — this voice command requires an authorized officer account.",
+      );
+      return;
+    }
+
     setVoiceState("response_ready");
+    const isTe = locale === "te" || /[\u0C00-\u0C7F]/.test(raw);
+    const spokenConfirm = isTe ? result.confirmTe : result.confirmEn;
+    const spokenLang: "te-IN" | "en-IN" = isTe ? "te-IN" : "en-IN";
+
     switch (result.action.type) {
       case "navigate":
-        setFeedback(`→ ${result.action.path}`);
+        setFeedback(`${spokenConfirm} (→ ${result.action.path})`);
+        void playConfirmationAudio(spokenConfirm, spokenLang);
         router.push(result.action.path);
         break;
       case "set_locale":
@@ -312,10 +349,26 @@ export function VoiceAssistant({
             ? "భాష తెలుగుకు మార్చబడింది."
             : "Language switched to English.",
         );
+        void playConfirmationAudio(
+          result.action.locale === "te"
+            ? "భాష తెలుగుకు మార్చబడింది."
+            : "Language switched to English.",
+          result.action.locale === "te" ? "te-IN" : "en-IN",
+        );
         break;
+      case "toggle_locale": {
+        const nextLocale = locale === "te" ? "en" : "te";
+        setLocale(nextLocale);
+        const msg =
+          nextLocale === "te" ? "భాష తెలుగుకు మార్చబడింది." : "Language switched to English.";
+        setFeedback(msg);
+        void playConfirmationAudio(msg, nextLocale === "te" ? "te-IN" : "en-IN");
+        break;
+      }
       case "go_back":
+        setFeedback(spokenConfirm);
+        void playConfirmationAudio(spokenConfirm, spokenLang);
         router.back();
-        setFeedback("←");
         break;
       case "help":
         setFeedback(t.voice.helpMessage);

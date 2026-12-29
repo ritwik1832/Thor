@@ -154,6 +154,17 @@ export interface LiveVoiceSessionCallbacks {
   onFinalTranscript: (text: string, languageCode?: string | null) => void;
   onLanguageDetected: (languageCode: string) => void;
   onError: (code: string, message: string) => void;
+  onDiagnostic?: (patch: {
+    micPermission?: "unknown" | "granted" | "denied" | "unsupported";
+    micStatus?: "idle" | "active" | "stopped" | "error";
+    audioCaptureStatus?: "idle" | "capturing" | "suspended" | "error";
+    audioSampleRate?: number | null;
+    chunksSent?: number;
+    wsStatus?: "closed" | "connecting" | "open" | "error";
+    authStatus?: "unauthenticated" | "authenticating" | "authenticated" | "failed";
+    sarvamStatus?: "idle" | "ready" | "streaming" | "error";
+    lastSafeError?: string | null;
+  }) => void;
 }
 
 /**
@@ -169,6 +180,8 @@ export class LiveVoiceSession {
   private workletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private active = false;
+  private intentionalStop = false;
+  private chunksSent = 0;
 
   async start(
     accessToken: string,
@@ -179,10 +192,17 @@ export class LiveVoiceSession {
       return;
     }
     this.active = true;
+    this.intentionalStop = false;
+    this.chunksSent = 0;
     callbacks.onState("requesting_permission");
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       this.cleanup();
+      callbacks.onDiagnostic?.({
+        micPermission: "unsupported",
+        micStatus: "error",
+        lastSafeError: "Microphone capture is not supported in this browser.",
+      });
       callbacks.onState("error");
       callbacks.onError("mic_unsupported", "Microphone capture is not supported in this browser.");
       return;
@@ -197,8 +217,14 @@ export class LiveVoiceSession {
           autoGainControl: true,
         },
       });
+      callbacks.onDiagnostic?.({ micPermission: "granted", micStatus: "active" });
     } catch {
       this.cleanup();
+      callbacks.onDiagnostic?.({
+        micPermission: "denied",
+        micStatus: "error",
+        lastSafeError: "Microphone permission was denied.",
+      });
       callbacks.onState("permission_denied");
       callbacks.onError(
         "permission_denied",
@@ -208,18 +234,24 @@ export class LiveVoiceSession {
     }
 
     callbacks.onState("connecting");
+    callbacks.onDiagnostic?.({ wsStatus: "connecting", authStatus: "authenticating" });
     const wsUrl = buildVoiceWebSocketUrl();
 
     try {
       this.ws = new WebSocket(wsUrl);
     } catch {
       this.cleanup();
+      callbacks.onDiagnostic?.({
+        wsStatus: "error",
+        lastSafeError: "Could not open voice WebSocket connection.",
+      });
       callbacks.onState("connection_error");
       callbacks.onError("connection_error", "Could not open voice WebSocket connection.");
       return;
     }
 
     this.ws.onopen = () => {
+      callbacks.onDiagnostic?.({ wsStatus: "open" });
       this.ws?.send(
         JSON.stringify({
           event: "authenticate",
@@ -238,7 +270,10 @@ export class LiveVoiceSession {
       }
 
       const type = String(msg.event || "");
-      if (type === "ready") {
+      if (type === "authenticated") {
+        callbacks.onDiagnostic?.({ authStatus: "authenticated" });
+      } else if (type === "ready") {
+        callbacks.onDiagnostic?.({ sarvamStatus: "ready" });
         this.ws?.send(
           JSON.stringify({
             event: "start",
@@ -247,6 +282,7 @@ export class LiveVoiceSession {
           }),
         );
       } else if (type === "session_started") {
+        callbacks.onDiagnostic?.({ sarvamStatus: "streaming" });
         void this.startAudioPipeline(callbacks);
       } else if (type === "transcript_partial") {
         callbacks.onPartialTranscript(
@@ -279,13 +315,33 @@ export class LiveVoiceSession {
 
     this.ws.onerror = () => {
       if (!this.active) return;
+      callbacks.onDiagnostic?.({
+        wsStatus: "error",
+        sarvamStatus: "error",
+        lastSafeError: "Voice connection interrupted.",
+      });
       callbacks.onState("connection_error");
       callbacks.onError("connection_error", "Voice connection interrupted.");
       this.cleanup();
     };
 
-    this.ws.onclose = () => {
-      if (this.active) {
+    this.ws.onclose = (closeEvent) => {
+      if (this.active && !this.intentionalStop) {
+        const clean = Boolean(closeEvent?.wasClean && closeEvent?.code === 1000);
+        callbacks.onDiagnostic?.({
+          wsStatus: clean ? "closed" : "error",
+          micStatus: "stopped",
+          ...(clean
+            ? {}
+            : { lastSafeError: `Voice socket closed unexpectedly (code ${closeEvent?.code}).` }),
+        });
+        if (!clean) {
+          callbacks.onState("connection_error");
+          callbacks.onError(
+            "connection_closed",
+            "Voice connection was interrupted. Please tap the microphone to reconnect or use text input.",
+          );
+        }
         this.cleanup();
       }
     };
@@ -294,8 +350,15 @@ export class LiveVoiceSession {
   private async startAudioPipeline(callbacks: LiveVoiceSessionCallbacks): Promise<void> {
     if (!this.mediaStream || !this.ws || !this.active) return;
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.audioContext = new AudioCtx();
+      // Critical fix: browsers often initialize AudioContext in `suspended` state
+      // inside async WebSocket callbacks, silently emitting ZERO PCM chunks!
+      if (this.audioContext.state === "suspended") {
+        await this.audioContext.resume();
+      }
       await this.audioContext.audioWorklet.addModule("/audio/pcm-processor.worklet.js");
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
       this.workletNode = new AudioWorkletNode(this.audioContext, "pcm16-resample-processor", {
@@ -308,17 +371,32 @@ export class LiveVoiceSession {
         if (!this.active || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
         const b64 = int16ToBase64(evt.data);
         this.ws.send(JSON.stringify({ event: "audio", audio: b64 }));
+        this.chunksSent += 1;
+        callbacks.onDiagnostic?.({
+          audioCaptureStatus: "capturing",
+          audioSampleRate: this.audioContext?.sampleRate ?? null,
+          chunksSent: this.chunksSent,
+        });
       };
       this.sourceNode.connect(this.workletNode);
+      callbacks.onDiagnostic?.({
+        audioCaptureStatus: this.audioContext.state === "running" ? "capturing" : "suspended",
+        audioSampleRate: this.audioContext.sampleRate,
+      });
       callbacks.onState("listening");
     } catch {
       this.cleanup();
+      callbacks.onDiagnostic?.({
+        audioCaptureStatus: "error",
+        lastSafeError: "Could not initialize browser audio resampling.",
+      });
       callbacks.onState("error");
       callbacks.onError("audio_pipeline_error", "Could not initialize browser audio resampling.");
     }
   }
 
   stop(): void {
+    this.intentionalStop = true;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({ event: "stop" }));

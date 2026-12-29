@@ -290,6 +290,7 @@ async def voice_stream_proxy(
             return
 
         await _send_event(websocket, {"event": "authenticated", "role": role})
+        logger.info("Voice WS authenticated [role=%s]", role)
 
         # 3. Verify backend Sarvam credentials exist before opening upstream socket
         try:
@@ -357,6 +358,12 @@ async def voice_stream_proxy(
                 "language_code": start_msg.language_code,
                 "model": sarvam_cfg.stt_model,
             },
+        )
+        logger.info(
+            "Voice WS Sarvam session started [lang=%s model=%s sample_rate=%s]",
+            start_msg.language_code,
+            sarvam_cfg.stt_model,
+            start_msg.sample_rate,
         )
 
         session_started_at = time.monotonic()

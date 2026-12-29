@@ -18,6 +18,15 @@ export type VoiceState =
 
 export type VoiceInputLanguage = "auto" | "te-IN" | "en-IN";
 
+export type VoiceIntentClass =
+  | "navigation_command"
+  | "tracking_request"
+  | "complaint_description"
+  | "knowledge_question"
+  | "unknown"
+  | "unsafe"
+  | "empty";
+
 export type VoiceCommandId =
   | "open_home"
   | "open_complaints"
@@ -28,21 +37,27 @@ export type VoiceCommandId =
   | "open_command_center"
   | "switch_to_telugu"
   | "switch_to_english"
+  | "toggle_language"
   | "go_back"
   | "help";
 
 export type VoiceAction =
   | { type: "navigate"; path: string }
   | { type: "set_locale"; locale: Locale }
+  | { type: "toggle_locale" }
   | { type: "go_back" }
   | { type: "help" };
 
 export interface VoiceCommandDefinition {
   id: VoiceCommandId;
-  /** Allowlisted English & Telugu trigger phrases (case-insensitive, trimmed). */
+  /** Allowlisted English, Telugu & code-mixed trigger phrases (exact match). */
   phrases: readonly string[];
+  /** Multi-word phrases safe for containment matching inside short command utterances. */
+  safeSubstrings?: readonly string[];
   action: VoiceAction;
   requiresOfficerRole?: boolean;
+  confirmEn?: string;
+  confirmTe?: string;
 }
 
 export type VoiceRouterResult =
@@ -50,13 +65,37 @@ export type VoiceRouterResult =
       matched: true;
       commandId: VoiceCommandId;
       action: VoiceAction;
+      intentClass: "navigation_command" | "tracking_request";
+      requiresOfficerRole: boolean;
+      confirmEn: string;
+      confirmTe: string;
       normalizedInput: string;
     }
   | {
       matched: false;
       reason: "empty" | "unsafe" | "unknown";
+      intentClass: Exclude<VoiceIntentClass, "navigation_command">;
       normalizedInput: string;
     };
+
+export interface VoiceDiagnosticSnapshot {
+  micPermission: "unknown" | "granted" | "denied" | "unsupported";
+  micStatus: "idle" | "active" | "stopped" | "error";
+  audioCaptureStatus: "idle" | "capturing" | "suspended" | "error";
+  audioSampleRate: number | null;
+  chunksSent: number;
+  wsStatus: "closed" | "connecting" | "open" | "error";
+  authStatus: "unauthenticated" | "authenticating" | "authenticated" | "failed";
+  sarvamStatus: "idle" | "ready" | "streaming" | "error";
+  partialTranscript: string;
+  finalTranscript: string;
+  detectedLanguage: string | null;
+  commandClassification: VoiceIntentClass | null;
+  commandResult: string | null;
+  ttsStatus: "idle" | "synthesizing" | "ready" | "unavailable" | "error";
+  playbackStatus: "idle" | "playing" | "ended" | "failed";
+  lastSafeError: string | null;
+}
 
 export interface VoiceStatusPayload {
   stt_configured: boolean;
