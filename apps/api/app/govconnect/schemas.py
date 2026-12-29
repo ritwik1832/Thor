@@ -132,7 +132,12 @@ class NormalizedStatusEvent(BaseModel):
     external_status: str
     remarks: str | None = None
     event_source: Literal[
-        "official_webhook", "official_poll", "citizen_manual", "officer_manual", "sandbox_event"
+        "official_webhook",
+        "official_poll",
+        "citizen_manual",
+        "officer_manual",
+        "sandbox_event",
+        "mock_progression",
     ]
     signature_verified: bool = False
     is_simulated: bool = False

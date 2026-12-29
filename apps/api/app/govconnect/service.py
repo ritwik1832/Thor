@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 
 from app.govconnect.connectors.assisted_portal import record_citizen_official_reference
+from app.govconnect.connectors.mock_base import MockGovernmentPortalConnector
 from app.govconnect.registry import GovConnectRegistry, get_default_registry
 from app.govconnect.schemas import (
     ComplaintPackage,
@@ -18,6 +19,13 @@ from app.govconnect.schemas import (
 from app.govconnect.submission.consent import grant_submission_consent
 from app.govconnect.submission.dispatcher import SubmissionDispatcher
 from app.govconnect.submission.idempotency import build_idempotency_key
+from app.govconnect.tracking.mock_status_engine import (
+    DEMO_RESPONSE_DISCLAIMER,
+    DEMO_SCENARIOS,
+    build_mock_status_event,
+    next_lifecycle_step,
+    step_for_scenario,
+)
 
 
 class GovConnectService:
@@ -35,6 +43,74 @@ class GovConnectService:
 
     def list_providers(self) -> list[PortalCapabilities]:
         return [c.get_capabilities() for c in self._registry.list_connectors()]
+
+    def get_provider(self, provider_code: str) -> PortalCapabilities | None:
+        connector = self._registry.get(provider_code)
+        return connector.get_capabilities() if connector is not None else None
+
+    def list_demo_scenarios(self) -> list[dict]:
+        return list(DEMO_SCENARIOS.values())
+
+    def advance_demo_status(
+        self,
+        submission_id: str,
+        *,
+        scenario_id: str | None = None,
+    ) -> dict:
+        prepared = self._submissions.get(submission_id)
+        if prepared is None:
+            raise KeyError(f"Submission '{submission_id}' not found.")
+        if not prepared.is_simulated or not prepared.external_reference_id:
+            raise ValueError(
+                "Only submitted simulated demo records may be advanced via mock controls."
+            )
+
+        step = (
+            step_for_scenario(scenario_id)
+            if scenario_id
+            else next_lifecycle_step(prepared.external_status)
+        )
+        connector = self._registry.get(prepared.provider_code)
+        remarks = f"{step.message_en} [{DEMO_RESPONSE_DISCLAIMER}]"
+        if isinstance(connector, MockGovernmentPortalConnector):
+            connector.apply_simulated_status(prepared.external_reference_id, step.status, remarks)
+
+        event = build_mock_status_event(
+            provider_code=prepared.provider_code,
+            external_reference_id=prepared.external_reference_id,
+            step=step,
+        )
+        self._events.setdefault(prepared.external_reference_id, []).append(event)
+        updated = prepared.model_copy(
+            update={
+                "submission_status": "status_synchronized",
+                "external_status": step.status,
+                "external_remarks": remarks,
+                "last_synced_at": event.event_timestamp,
+            }
+        )
+        self._submissions[submission_id] = updated
+        return {
+            "submission_id": submission_id,
+            "external_reference_id": updated.external_reference_id,
+            "provider_code": updated.provider_code,
+            "status": step.status,
+            "message_en": step.message_en,
+            "message_te": step.message_te,
+            "disclaimer": DEMO_RESPONSE_DISCLAIMER,
+            "is_simulated": True,
+            "updated_at": event.event_timestamp.isoformat(),
+        }
+
+    def reset_demo_state(self) -> dict:
+        removed = 0
+        for sub_id in [k for k, v in self._submissions.items() if v.is_simulated]:
+            del self._submissions[sub_id]
+            removed += 1
+        for connector in self._registry.list_connectors():
+            if isinstance(connector, MockGovernmentPortalConnector):
+                connector.reset_state()
+        return {"removed_simulated_submissions": removed, "is_simulated": True}
 
     def prepare_submission(
         self,

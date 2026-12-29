@@ -19,8 +19,9 @@ interface GovProvider {
   notes?: string | null;
 }
 
-function readinessBadge(status: string) {
+function readinessBadge(status: string, code: string) {
   if (status === "connected") return { variant: "success" as const, label: "CONNECTED" };
+  if (code.startsWith("mock_")) return { variant: "gold" as const, label: "MOCK SIMULATOR · DEMO" };
   if (status === "sandbox_only") return { variant: "gold" as const, label: "SANDBOX DEMO" };
   if (status === "assisted_only") return { variant: "electric" as const, label: "AWAITING CITIZEN ACTION" };
   return { variant: "neutral" as const, label: "NOT CONFIGURED" };
@@ -57,7 +58,7 @@ export function GovConnectPanel() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {providers.map((p) => {
-          const badge = readinessBadge(p.readiness_status);
+          const badge = readinessBadge(p.readiness_status, p.provider_code);
           return (
             <Card key={p.provider_code} className="bg-[#14243A] space-y-3">
               <div className="flex items-start justify-between gap-2">

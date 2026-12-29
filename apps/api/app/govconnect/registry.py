@@ -1,4 +1,4 @@
-"""Central registry of verified GOVCONNECT 360 connectors."""
+"""Central registry of GOVCONNECT 360 connectors (assisted + mock demo providers)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,10 @@ from app.govconnect.connectors.base import GovernmentPortalConnector
 from app.govconnect.connectors.cpgrams import CpgramsConnector
 from app.govconnect.connectors.health_department import HealthDepartmentConnector
 from app.govconnect.connectors.meekosam import MeeKosamConnector
+from app.govconnect.connectors.mock_cpgrams import MockCpgramsConnector
+from app.govconnect.connectors.mock_health import MockHealthConnector
+from app.govconnect.connectors.mock_meekosam import MockMeeKosamConnector
+from app.govconnect.connectors.mock_puramithra import MockPuramithraConnector
 from app.govconnect.connectors.puramithra import PuramithraConnector
 from app.govconnect.connectors.sandbox import SandboxConnector
 
@@ -36,5 +40,9 @@ def get_default_registry() -> GovConnectRegistry:
             CpgramsConnector(),
             HealthDepartmentConnector(),
             SandboxConnector(),
+            MockPuramithraConnector(),
+            MockMeeKosamConnector(),
+            MockCpgramsConnector(),
+            MockHealthConnector(),
         ]
     )

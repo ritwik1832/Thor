@@ -53,6 +53,82 @@ async def list_providers(
     return service.list_providers()
 
 
+@router.get(
+    "/providers/{provider_id}",
+    response_model=PortalCapabilities,
+    summary="Get capabilities for a single GOVCONNECT 360 provider",
+)
+async def get_provider(
+    provider_id: str,
+    service: GovConnectService = Depends(get_govconnect_service),
+) -> PortalCapabilities:
+    caps = service.get_provider(provider_id)
+    if caps is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Provider '{provider_id}' not found.",
+        )
+    return caps
+
+
+class AdvanceDemoStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_id: str | None = Field(default=None, max_length=64)
+
+
+@router.get(
+    "/demo/scenarios",
+    summary="List deterministic GOVCONNECT mock status progression scenarios",
+)
+async def list_demo_scenarios(
+    service: GovConnectService = Depends(get_govconnect_service),
+) -> list[dict]:
+    return service.list_demo_scenarios()
+
+
+@router.post(
+    "/demo/submissions/{submission_id}/advance-status",
+    summary="Advance a simulated demo submission to next status (Officer/Admin ONLY)",
+)
+async def advance_demo_status(
+    submission_id: str,
+    payload: AdvanceDemoStatusRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    service: GovConnectService = Depends(get_govconnect_service),
+) -> dict:
+    if user.role not in ("officer", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only authorized officers or administrators may advance demo statuses.",
+        )
+    try:
+        return service.advance_demo_status(submission_id, scenario_id=payload.scenario_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/demo/reset",
+    summary="Reset simulated demo submissions and mock counters (Admin ONLY)",
+)
+async def reset_demo_state(
+    user: AuthenticatedUser = Depends(get_current_user),
+    service: GovConnectService = Depends(get_govconnect_service),
+) -> dict:
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators may reset simulated demo state.",
+        )
+    return service.reset_demo_state()
+
+
 @router.post(
     "/prepare-submission",
     response_model=PreparedSubmission,
