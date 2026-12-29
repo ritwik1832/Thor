@@ -51,6 +51,20 @@ describe("Allowlisted Voice Command Router (Regression Suite)", () => {
       commandId: "open_officer_dashboard",
       requiresOfficerRole: true,
     });
+    expect(routeVoiceCommand("Show departments.")).toMatchObject({
+      matched: true,
+      commandId: "show_departments",
+      action: { type: "navigate", path: "/directory" },
+    });
+    expect(routeVoiceCommand("Check complaint status.")).toMatchObject({
+      matched: true,
+      commandId: "track_complaint",
+      intentClass: "tracking_request",
+    });
+    expect(routeVoiceCommand("Report a drainage problem.")).toMatchObject({
+      matched: false,
+      intentClass: "complaint_description",
+    });
   });
 
   it("routes ALL requested Telugu and code-mixed commands accurately", () => {
@@ -104,6 +118,16 @@ describe("Allowlisted Voice Command Router (Regression Suite)", () => {
     expect(routeVoiceCommand("complaint status cheppu")).toMatchObject({
       matched: true,
       commandId: "track_complaint",
+    });
+    expect(routeVoiceCommand("శాఖలను చూపించు.")).toMatchObject({
+      matched: true,
+      commandId: "show_departments",
+      action: { type: "navigate", path: "/directory" },
+    });
+    expect(routeVoiceCommand("నా ఫిర్యాదు స్థితి చెప్పు.")).toMatchObject({
+      matched: true,
+      commandId: "track_complaint",
+      intentClass: "tracking_request",
     });
   });
 

@@ -47,6 +47,9 @@ export function VoiceAssistant({
   const sessionRef = useRef<LiveVoiceSession | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const lastFinalRef = useRef<string>("");
+  const utteranceHandledRef = useRef<boolean>(false);
+  const latestPartialRef = useRef<string>("");
 
   const [backendStatus, setBackendStatus] = useState<VoiceStatusPayload | null>(null);
   const [voiceState, setVoiceState] = useState<VoiceState>("unavailable");
@@ -139,10 +142,18 @@ export function VoiceAssistant({
   async function finalizeUtterance(finalText: string, langHint?: string | null) {
     const cleaned = finalText.trim();
     if (!cleaned) return;
+    // Prevent duplicate execution if provider emits the same final transcript twice
+    if (utteranceHandledRef.current && lastFinalRef.current === cleaned) {
+      return;
+    }
+    utteranceHandledRef.current = true;
+    lastFinalRef.current = cleaned;
+    latestPartialRef.current = "";
 
     // 1. Check allowlisted navigation / locale commands first
     const routed = routeVoiceCommand(cleaned);
     if (routed.matched) {
+      setVoiceState("executing_command");
       handleCommand(cleaned);
       return;
     }
@@ -175,8 +186,9 @@ export function VoiceAssistant({
 
   async function handleMicClick() {
     if (isStreaming) {
+      // Enter processing state while LiveVoiceSession flushes audio & drains final transcript
+      setVoiceState("processing");
       sessionRef.current?.stop();
-      setVoiceState(editableTranscript ? "transcript_ready" : "completed");
       return;
     }
 
@@ -188,7 +200,7 @@ export function VoiceAssistant({
     }
 
     if (authStatus !== "authenticated" || !accessToken) {
-      setVoiceState("error");
+      setVoiceState("auth_required");
       setFeedback("Please sign in first to start a protected live voice session.");
       return;
     }
@@ -198,14 +210,35 @@ export function VoiceAssistant({
     setEditableTranscript("");
     setTtsPrompt(null);
     setHasAudioBlob(false);
+    lastFinalRef.current = "";
+    utteranceHandledRef.current = false;
+    latestPartialRef.current = "";
 
     if (!sessionRef.current) {
       sessionRef.current = new LiveVoiceSession();
     }
 
     await sessionRef.current.start(accessToken, inputLang, {
-      onState: (next) => setVoiceState(next),
+      onState: (next) => {
+        if (next === "completed" && !utteranceHandledRef.current) {
+          const fallbackPartial = latestPartialRef.current.trim();
+          if (fallbackPartial) {
+            setEditableTranscript(fallbackPartial);
+            setPartialTranscript("");
+            setVoiceState("transcript_ready");
+            setFeedback(
+              "Session ended before final transcript — partial speech preserved below for review (command not auto-executed).",
+            );
+            return;
+          }
+          setVoiceState("completed");
+          setFeedback("No speech detected. Tap the microphone and speak clearly, or type below.");
+          return;
+        }
+        setVoiceState(next);
+      },
       onPartialTranscript: (text, lang) => {
+        latestPartialRef.current = text;
         setPartialTranscript(text);
         if (lang) setDetectedLang(lang);
       },
@@ -220,9 +253,9 @@ export function VoiceAssistant({
   }
 
   function handleStop() {
+    setVoiceState("processing");
     sessionRef.current?.stop();
     stopAudioPlayback();
-    setVoiceState(editableTranscript ? "transcript_ready" : "completed");
   }
 
   function handleReplayAudio() {
@@ -331,7 +364,7 @@ export function VoiceAssistant({
       return;
     }
 
-    setVoiceState("response_ready");
+    setVoiceState("command_completed");
     const isTe = locale === "te" || /[\u0C00-\u0C7F]/.test(raw);
     const spokenConfirm = isTe ? result.confirmTe : result.confirmEn;
     const spokenLang: "te-IN" | "en-IN" = isTe ? "te-IN" : "en-IN";

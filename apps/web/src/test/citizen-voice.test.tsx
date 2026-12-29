@@ -62,7 +62,7 @@ describe("VoiceAssistant Component (Command Pipeline Regression)", () => {
     fireEvent.change(input, { target: { value: "మా గ్రామంలో డ్రైనేజ్ సమస్య ఉంది." } });
     fireEvent.click(screen.getByRole("button", { name: /Run/i }));
     expect(pushMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId("voice-status")).toHaveTextContent(/Transcript ready|ready/i);
+    expect(screen.getByTestId("voice-status")).toHaveTextContent(/Transcript received|Transcript ready/i);
 
     // TEST 12: Unauthorized officer command denied for unauthenticated/citizen user
     fireEvent.change(input, { target: { value: "Open officer dashboard" } });

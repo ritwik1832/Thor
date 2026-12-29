@@ -262,8 +262,15 @@ async def voice_stream_proxy(
 
     await websocket.accept()
     user_id: UUID | None = None
+    session_handle: str | None = None
     stt_stream: SarvamSttStream | None = None
     session_started_at = time.monotonic()
+
+    def release_slot() -> None:
+        nonlocal session_handle
+        if user_id is not None and session_handle is not None:
+            voice_session_manager.release(user_id, session_handle)
+            session_handle = None
 
     try:
         # 1. Require first-message authentication (never tokens in query strings)
@@ -318,7 +325,7 @@ async def voice_stream_proxy(
 
         # 2. Enforce session concurrency & rate limits
         try:
-            voice_session_manager.acquire(user_id)
+            session_handle = voice_session_manager.acquire(user_id)
         except SessionLimitError as exc:
             user_id = None  # Did not acquire slot
             await _send_event(
@@ -507,7 +514,7 @@ async def voice_stream_proxy(
             and not stop_event.is_set()
         ):
             try:
-                await asyncio.wait_for(provider_task, timeout=5.0)
+                await asyncio.wait_for(provider_task, timeout=3.5)
             except TimeoutError:
                 provider_task.cancel()
                 await asyncio.gather(provider_task, return_exceptions=True)
@@ -538,6 +545,10 @@ async def voice_stream_proxy(
             elif exc is not None:
                 logger.warning("Voice proxy task ended with %s", exc.__class__.__name__)
 
+        # Release concurrency slot BEFORE notifying client so rapid back-to-back
+        # voice sessions never hit a false `session_limit_reached` race.
+        release_slot()
+
         duration_s = max(0, int(round(time.monotonic() - session_started_at)))
         with contextlib.suppress(Exception):
             await _send_event(
@@ -548,7 +559,6 @@ async def voice_stream_proxy(
     except WebSocketDisconnect:
         logger.info("Client disconnected from voice stream.")
     finally:
+        release_slot()
         if stt_stream is not None:
             await stt_stream.close()
-        if user_id is not None:
-            voice_session_manager.release(user_id)

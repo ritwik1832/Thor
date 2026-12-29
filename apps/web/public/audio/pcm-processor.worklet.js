@@ -20,6 +20,20 @@ class Pcm16ResampleProcessor extends AudioWorkletProcessor {
     this.inputQueue = [];
     this.outBuffer = new Int16Array(this.chunkSamples);
     this.outWriteIndex = 0;
+
+    this.port.onmessage = (event) => {
+      if (event && event.data === "flush") {
+        this.flushRemaining();
+      }
+    };
+  }
+
+  flushRemaining() {
+    if (this.outWriteIndex > 0) {
+      const tail = this.outBuffer.slice(0, this.outWriteIndex);
+      this.port.postMessage(tail.buffer, [tail.buffer]);
+      this.outWriteIndex = 0;
+    }
   }
 
   floatToInt16(sample) {

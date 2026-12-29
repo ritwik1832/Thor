@@ -27,7 +27,7 @@ class VoiceLimits:
     idle_timeout_seconds: int = 30
     auth_timeout_seconds: int = 10
     max_concurrent_sessions_per_user: int = 2
-    max_sessions_per_minute: int = 10
+    max_sessions_per_minute: int = 30
     max_audio_chunk_bytes: int = MAX_AUDIO_CHUNK_BYTES
 
 

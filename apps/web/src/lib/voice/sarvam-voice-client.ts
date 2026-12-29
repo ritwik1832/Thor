@@ -146,6 +146,8 @@ export interface LiveVoiceSessionCallbacks {
       | "processing"
       | "completed"
       | "permission_denied"
+      | "auth_required"
+      | "speech_failed"
       | "connection_error"
       | "quota_unavailable"
       | "error",
@@ -180,7 +182,10 @@ export class LiveVoiceSession {
   private workletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private active = false;
+  private draining = false;
   private intentionalStop = false;
+  private drainTimer: ReturnType<typeof setTimeout> | null = null;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private chunksSent = 0;
 
   async start(
@@ -188,10 +193,11 @@ export class LiveVoiceSession {
     languageCode: VoiceInputLanguage,
     callbacks: LiveVoiceSessionCallbacks,
   ): Promise<void> {
-    if (this.active) {
+    if (this.active || this.draining) {
       return;
     }
     this.active = true;
+    this.draining = false;
     this.intentionalStop = false;
     this.chunksSent = 0;
     callbacks.onState("requesting_permission");
@@ -304,8 +310,22 @@ export class LiveVoiceSession {
       } else if (type === "voice_error") {
         const code = String(msg.code || "voice_error");
         const message = String(msg.message || "Voice service error.");
-        if (code === "quota_unavailable") {
+        if (code === "quota_unavailable" || code === "rate_limited") {
           callbacks.onState("quota_unavailable");
+        } else if (code === "unauthorized" || code === "forbidden") {
+          callbacks.onState("auth_required");
+        } else if (
+          code === "provider_connection_error" ||
+          code === "provider_disconnected" ||
+          code === "idle_timeout"
+        ) {
+          callbacks.onState("connection_error");
+        } else if (
+          code === "invalid_request" ||
+          code === "provider_server_error" ||
+          code === "provider_error"
+        ) {
+          callbacks.onState("speech_failed");
         } else {
           callbacks.onState("error");
         }
@@ -314,7 +334,7 @@ export class LiveVoiceSession {
     };
 
     this.ws.onerror = () => {
-      if (!this.active) return;
+      if (!this.active && !this.draining) return;
       callbacks.onDiagnostic?.({
         wsStatus: "error",
         sarvamStatus: "error",
@@ -326,7 +346,8 @@ export class LiveVoiceSession {
     };
 
     this.ws.onclose = (closeEvent) => {
-      if (this.active && !this.intentionalStop) {
+      const wasDraining = this.draining;
+      if ((this.active || this.draining) && !this.intentionalStop) {
         const clean = Boolean(closeEvent?.wasClean && closeEvent?.code === 1000);
         callbacks.onDiagnostic?.({
           wsStatus: clean ? "closed" : "error",
@@ -343,6 +364,9 @@ export class LiveVoiceSession {
           );
         }
         this.cleanup();
+      } else if (wasDraining) {
+        this.cleanup();
+        callbacks.onState("completed");
       }
     };
   }
@@ -396,19 +420,44 @@ export class LiveVoiceSession {
   }
 
   stop(): void {
+    if (this.draining || !this.active) {
+      return;
+    }
     this.intentionalStop = true;
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    this.active = false;
+    this.draining = true;
+
+    // 1. Flush any trailing PCM16 samples (<100ms) from the AudioWorklet BEFORE stopping mic
+    if (this.workletNode) {
       try {
-        this.ws.send(JSON.stringify({ event: "stop" }));
+        this.workletNode.port.postMessage("flush");
       } catch {
-        // Ignore close races
+        // Ignore worklet close races
       }
     }
-    this.cleanup();
+
+    const sendStopAndDrain = () => {
+      this.stopAudioOnly();
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        try {
+          this.ws.send(JSON.stringify({ event: "stop" }));
+        } catch {
+          this.cleanup();
+          return;
+        }
+        // Keep WebSocket open briefly so backend drains final Sarvam transcript_final!
+        this.drainTimer = setTimeout(() => {
+          this.cleanup();
+        }, 4500);
+      } else {
+        this.cleanup();
+      }
+    };
+
+    this.flushTimer = setTimeout(sendStopAndDrain, 60);
   }
 
-  cleanup(): void {
-    this.active = false;
+  private stopAudioOnly(): void {
     if (this.workletNode) {
       this.workletNode.port.onmessage = null;
       this.workletNode.disconnect();
@@ -428,6 +477,20 @@ export class LiveVoiceSession {
       }
       this.mediaStream = null;
     }
+  }
+
+  cleanup(): void {
+    this.active = false;
+    this.draining = false;
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (this.drainTimer) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
+    }
+    this.stopAudioOnly();
     if (this.ws) {
       const sock = this.ws;
       this.ws = null;

@@ -1,11 +1,14 @@
-"""In-memory WebSocket voice session manager with concurrency & rate limiting.
+"""In-memory WebSocket voice session manager with TTL-safe concurrency & rate limiting.
 
-Never stores raw audio or access tokens. Tracks only user IDs, timestamps, and counts.
+Never stores raw audio or access tokens. Tracks only user IDs, opaque session IDs,
+and monotonic timestamps so orphaned sessions auto-expire and never permanently
+lock out a citizen.
 """
 
 from __future__ import annotations
 
 import time
+import uuid
 from collections import defaultdict, deque
 from uuid import UUID
 
@@ -22,16 +25,29 @@ class SessionLimitError(RuntimeError):
 
 
 class VoiceSessionManager:
-    """Enforces per-user concurrent stream caps and sliding-window rate limits."""
+    """Enforces per-user concurrent stream caps, stale-slot expiry, and rate limits."""
 
     def __init__(self, limits: VoiceLimits = VOICE_LIMITS) -> None:
         self._limits = limits
-        self._active_counts: dict[UUID, int] = defaultdict(int)
+        self._active_sessions: dict[UUID, dict[str, float]] = defaultdict(dict)
         self._recent_starts: dict[UUID, deque[float]] = defaultdict(deque)
 
-    def acquire(self, user_id: UUID) -> None:
-        """Reserve a voice stream slot or raise SessionLimitError."""
+    def _prune_stale(self, user_id: UUID, now: float) -> None:
+        ttl = self._limits.max_session_seconds + 15.0
+        sessions = self._active_sessions.get(user_id)
+        if not sessions:
+            return
+        stale_ids = [sid for sid, started in sessions.items() if (now - started) > ttl]
+        for sid in stale_ids:
+            sessions.pop(sid, None)
+        if not sessions:
+            self._active_sessions.pop(user_id, None)
+
+    def acquire(self, user_id: UUID) -> str:
+        """Reserve a voice stream slot and return its opaque session handle."""
         now = time.monotonic()
+        self._prune_stale(user_id, now)
+
         history = self._recent_starts[user_id]
         while history and (now - history[0]) > 60.0:
             history.popleft()
@@ -41,24 +57,34 @@ class VoiceSessionManager:
                 "rate_limited",
                 "Too many voice sessions started recently. Please wait a minute and try again.",
             )
-        if self._active_counts[user_id] >= self._limits.max_concurrent_sessions_per_user:
+        if len(self._active_sessions[user_id]) >= self._limits.max_concurrent_sessions_per_user:
             raise SessionLimitError(
                 "session_limit_reached",
                 "An active voice session is already running. Stop it before starting another.",
             )
 
+        session_id = uuid.uuid4().hex
         history.append(now)
-        self._active_counts[user_id] += 1
+        self._active_sessions[user_id][session_id] = now
+        return session_id
 
-    def release(self, user_id: UUID) -> None:
-        """Release a reserved voice stream slot cleanly."""
-        if self._active_counts.get(user_id, 0) <= 1:
-            self._active_counts.pop(user_id, None)
+    def release(self, user_id: UUID, session_id: str | None = None) -> None:
+        """Release a reserved voice stream slot idempotently."""
+        sessions = self._active_sessions.get(user_id)
+        if not sessions:
+            return
+        if session_id is not None:
+            sessions.pop(session_id, None)
         else:
-            self._active_counts[user_id] -= 1
+            # Backward-compatible pop for callers without explicit session handle
+            oldest_key = next(iter(sessions))
+            sessions.pop(oldest_key, None)
+        if not sessions:
+            self._active_sessions.pop(user_id, None)
 
     def active_count(self, user_id: UUID) -> int:
-        return self._active_counts.get(user_id, 0)
+        self._prune_stale(user_id, time.monotonic())
+        return len(self._active_sessions.get(user_id, {}))
 
 
 voice_session_manager = VoiceSessionManager()

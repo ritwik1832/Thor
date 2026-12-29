@@ -316,14 +316,21 @@ def test_websocket_auth_rejection_and_transcript_forwarding() -> None:
 
 
 def test_session_manager_enforces_limits_and_releases() -> None:
-    mgr = VoiceSessionManager()
+    from app.voice.config import VoiceLimits
+
+    mgr = VoiceSessionManager(
+        VoiceLimits(max_session_seconds=1, max_concurrent_sessions_per_user=2)
+    )
     uid = UUID(CITIZEN_ID)
-    mgr.acquire(uid)
-    mgr.acquire(uid)
+    h1 = mgr.acquire(uid)
+    h2 = mgr.acquire(uid)
     with pytest.raises(SessionLimitError):
         mgr.acquire(uid)
-    mgr.release(uid)
-    mgr.release(uid)
+    # Releasing the same handle twice is idempotent and must not free h2
+    mgr.release(uid, h1)
+    mgr.release(uid, h1)
+    assert mgr.active_count(uid) == 1
+    mgr.release(uid, h2)
     assert mgr.active_count(uid) == 0
 
 
