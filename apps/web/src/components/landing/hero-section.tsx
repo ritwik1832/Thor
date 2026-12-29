@@ -67,16 +67,27 @@ export function HeroSection({ copy }: { copy: LandingCopy["hero"] }) {
           </p>
 
           <div className="mt-9 flex flex-col items-center justify-center gap-4 sm:flex-row">
-            <a href="#pillars" className={cn(buttonVariants({ variant: "gold", size: "lg" }), "w-full sm:w-auto")}>
-              <span>{copy.primaryCta}</span>
+            <a href="/citizen/home" className={cn(buttonVariants({ variant: "gold", size: "lg" }), "w-full sm:w-auto")}>
+              <span>Open Citizen Voice Portal</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </a>
             <a
-              href="#architecture"
+              href="/thor/command-center"
               className={cn(buttonVariants({ variant: "outline", size: "lg" }), "w-full sm:w-auto")}
             >
               <Layers className="h-4 w-4 text-sky-300" aria-hidden="true" />
-              <span>{copy.secondaryCta}</span>
+              <span>THOR Command Centre</span>
+            </a>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#A9B8CC]">
+            <a href="/officer/dashboard" className="hover:text-[#36C5F0] underline-offset-4 hover:underline">
+              Officer Dashboard
+            </a>
+            <a href="/citizen/report" className="hover:text-[#E6B85C] underline-offset-4 hover:underline">
+              Report an Issue
+            </a>
+            <a href="/login" className="hover:text-[#36C5F0] underline-offset-4 hover:underline">
+              Sign In (Supabase Auth)
             </a>
           </div>
 

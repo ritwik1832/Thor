@@ -1,27 +1,42 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-navy-void: #040916;
-  --color-navy-deep: #071126;
-  --color-navy-surface: #0b1832;
-  --color-navy-elevated: #112447;
-  --color-storm-glow: #38bdf8;
-  --color-electric-blue: #00b4ff;
-  --color-royal-gold: #f5c451;
-  --color-amber-gold: #e5a93b;
+  /* Phase 3 — Official Thor / Asgard Design Identity Tokens */
+  --color-bg-primary: #07111F;
+  --color-bg-secondary: #101D30;
+  --color-bg-card: #14243A;
+  --color-electric-cyan: #36C5F0;
+  --color-asgard-gold: #E6B85C;
+  --color-text-primary: #F4F7FC;
+  --color-text-secondary: #A9B8CC;
+
+  /* Compatible aliases from Phase 1 */
+  --color-navy-void: #07111F;
+  --color-navy-deep: #101D30;
+  --color-navy-surface: #14243A;
+  --color-navy-elevated: #1B2F4B;
+  --color-storm-glow: #36C5F0;
+  --color-electric-blue: #36C5F0;
+  --color-royal-gold: #E6B85C;
+  --color-amber-gold: #D4A142;
+
   --font-sans: var(--font-inter), var(--font-telugu), system-ui, -apple-system, sans-serif;
   --font-display: var(--font-space-grotesk), var(--font-telugu), system-ui, sans-serif;
 }
 
+:root {
+  color-scheme: dark;
+}
+
 html {
   scroll-behavior: smooth;
-  background-color: #040916;
-  color: #f1f5f9;
+  background-color: #07111F;
+  color: #F4F7FC;
 }
 
 body {
-  background-color: #040916;
-  color: #f1f5f9;
+  background-color: #07111F;
+  color: #F4F7FC;
   font-family: var(--font-sans);
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
@@ -30,14 +45,27 @@ body {
 /* Original storm-horizon tactical grid overlay */
 .storm-grid {
   background-image:
-    linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
+    linear-gradient(to right, rgba(54, 197, 240, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(54, 197, 240, 0.06) 1px, transparent 1px);
   background-size: 56px 56px;
+}
+
+/* Glass panel tuned for #14243A surfaces with high contrast */
+.thor-glass {
+  background: linear-gradient(155deg, rgba(20, 36, 58, 0.9), rgba(16, 29, 48, 0.88));
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(54, 197, 240, 0.22);
+  box-shadow: 0 14px 40px rgba(3, 9, 19, 0.5);
+}
+
+.thor-gold-border {
+  border: 1px solid rgba(230, 184, 92, 0.42);
+  box-shadow: 0 0 28px rgba(230, 184, 92, 0.08);
 }
 
 /* Subtle metallic text sheen for display accents */
 .text-storm-gold {
-  background: linear-gradient(120deg, #e0f2fe 0%, #38bdf8 48%, #f5c451 100%);
+  background: linear-gradient(120deg, #F4F7FC 0%, #36C5F0 48%, #E6B85C 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -49,14 +77,14 @@ body {
     transform: translateY(0) scaleY(1);
   }
   91% {
-    opacity: 0.65;
+    opacity: 0.6;
     transform: translateY(-2px) scaleY(1.02);
   }
   93% {
-    opacity: 0.22;
+    opacity: 0.2;
   }
   95% {
-    opacity: 0.55;
+    opacity: 0.5;
   }
   98% {
     opacity: 0.14;
@@ -66,11 +94,20 @@ body {
 @keyframes aurora-drift {
   0%, 100% {
     transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.45;
+    opacity: 0.42;
   }
   50% {
-    transform: translate3d(24px, -18px, 0) scale(1.06);
-    opacity: 0.7;
+    transform: translate3d(20px, -16px, 0) scale(1.05);
+    opacity: 0.66;
+  }
+}
+
+@keyframes voice-ring {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(54, 197, 240, 0.35), 0 0 28px rgba(54, 197, 240, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 14px rgba(54, 197, 240, 0), 0 0 38px rgba(54, 197, 240, 0.45);
   }
 }
 
@@ -86,13 +123,21 @@ body {
   animation: aurora-drift 18s ease-in-out infinite reverse;
 }
 
+.animate-voice-ring {
+  animation: voice-ring 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
   .animate-lightning-pulse,
   .animate-aurora-drift,
-  .animate-aurora-drift-slow {
+  .animate-aurora-drift-slow,
+  .animate-voice-ring {
     animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
   }
 }

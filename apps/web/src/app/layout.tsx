@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Noto_Sans_Telugu, Space_Grotesk } from "next/font/google";
+import { Providers } from "@/app/providers";
 import "./globals.css";
 
 const inter = Inter({
@@ -24,11 +25,11 @@ const notoTelugu = Noto_Sans_Telugu({
 export const metadata: Metadata = {
   title: "PRAJAVOICE 360 — Voice-First Civic & Health Intelligence | Team Thor",
   description:
-    "Multilingual (Telugu & English) voice-first urban-rural governance and community health intelligence platform foundation by Team Thor.",
+    "Multilingual (Telugu & English) voice-first urban-rural governance and community health intelligence platform by Team Thor.",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#040916",
+  themeColor: "#07111F",
 };
 
 export default function RootLayout({
@@ -41,8 +42,8 @@ export default function RootLayout({
       lang="en"
       className={`${inter.variable} ${spaceGrotesk.variable} ${notoTelugu.variable}`}
     >
-      <body className="min-h-screen bg-[#040916] text-slate-100 antialiased selection:bg-sky-400/30 selection:text-sky-100">
-        {children}
+      <body className="min-h-screen bg-[#07111F] text-[#F4F7FC] antialiased selection:bg-[#36C5F0]/30 selection:text-[#F4F7FC]">
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
