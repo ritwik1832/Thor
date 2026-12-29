@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -163,6 +164,13 @@ function ThorCommandContent() {
                 <dd className="text-xs text-[#E6B85C]">Human review only</dd>
               </div>
             </dl>
+            <Link
+              href="/thor/community-intelligence"
+              className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#36C5F0] hover:underline"
+            >
+              <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+              Open Community Intelligence &amp; Geographic AI →
+            </Link>
           </Card>
 
           <Card className="bg-[#14243A] thor-gold-border">

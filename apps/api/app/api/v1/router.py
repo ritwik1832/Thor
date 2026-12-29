@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
     agents,
+    community,
     complaints,
     departments,
     govconnect,
@@ -22,3 +23,4 @@ api_v1_router.include_router(voice.router)
 api_v1_router.include_router(voice_assistant.router)
 api_v1_router.include_router(agents.router)
 api_v1_router.include_router(govconnect.router)
+api_v1_router.include_router(community.router)

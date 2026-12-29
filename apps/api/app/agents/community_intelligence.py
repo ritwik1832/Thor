@@ -1,34 +1,25 @@
-"""Agent 4: Community Intelligence Agent — duplicate & cluster detection (never auto-merges)."""
+"""Agent 4: Community Intelligence Agent — upgraded with Phase 7 geographic AI tools.
+
+Safety guarantees:
+- NEVER auto-merges or deletes citizen complaints.
+- Projects coordinates into metric UTM CRS before clustering (never EPSG:4326 degrees).
+- Separates duplicate_report, related_incident, and independent_same_locality.
+"""
 
 from __future__ import annotations
 
-import math
-import re
+from datetime import UTC, datetime
 
 from app.agents.schemas import (
     CommunityInsightOutput,
     DuplicateCandidate,
     ExistingComplaintSample,
 )
-
-_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0C00-\u0C7F]{3,}")
-
-
-def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    r = 6_371_000.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
-
-
-def _jaccard_similarity(text_a: str, text_b: str) -> float:
-    ta = set(_TOKEN_RE.findall(text_a.lower()))
-    tb = set(_TOKEN_RE.findall(text_b.lower()))
-    if not ta or not tb:
-        return 0.0
-    return len(ta & tb) / len(ta | tb)
+from app.community.config import CommunityConfig
+from app.community.geography.geographic_clustering import cluster_complaints_dbscan
+from app.community.geography.location_validator import validate_location
+from app.community.intelligence.duplicate_detector import score_complaint_pair
+from app.community.schemas import ComplaintRecord
 
 
 def run_community_intelligence(
@@ -40,62 +31,97 @@ def run_community_intelligence(
     existing_complaints: list[ExistingComplaintSample] | None = None,
     radius_meters: float = 500.0,
 ) -> CommunityInsightOutput:
-    """Detect candidate duplicates & clusters using geospatial + lexical similarity."""
+    """Detect candidate duplicates & metric DBSCAN clusters using Phase 7 tools."""
     samples = existing_complaints or []
+    now = datetime.now(UTC)
+    cfg = CommunityConfig(search_radius_meters=radius_meters)
+
+    loc = validate_location(
+        latitude=latitude,
+        longitude=longitude,
+        location_precision="GPS_VERIFIED"
+        if (latitude is not None and longitude is not None)
+        else "LOCATION_UNVERIFIED",
+        gps_permission_granted=(latitude is not None and longitude is not None),
+    )
+
+    incoming = ComplaintRecord(
+        id="incoming-draft",
+        reference_code="DRAFT",
+        description=description,
+        categories=categories,
+        latitude=loc.latitude,
+        longitude=loc.longitude,
+        location_precision=loc.location_precision,
+        created_at=now,
+        is_simulated=False,
+    )
+
+    sample_records: list[ComplaintRecord] = []
     candidates: list[DuplicateCandidate] = []
-    cat_set = set(categories)
 
     for sample in samples:
-        dist: float | None = None
-        geo_score = 0.0
-        if (
-            latitude is not None
-            and longitude is not None
-            and sample.latitude is not None
-            and sample.longitude is not None
-        ):
-            dist = _haversine_meters(latitude, longitude, sample.latitude, sample.longitude)
-            if dist <= radius_meters:
-                geo_score = max(0.0, 1.0 - (dist / radius_meters))
-
-        text_score = _jaccard_similarity(description, sample.description)
-        cat_overlap = (
-            len(cat_set & set(sample.categories)) / max(1, len(cat_set | set(sample.categories)))
-            if cat_set and sample.categories
-            else 0.0
+        s_loc = validate_location(
+            latitude=sample.latitude,
+            longitude=sample.longitude,
+            location_precision=(
+                "GPS_VERIFIED"
+                if (sample.latitude is not None and sample.longitude is not None)
+                else "LOCATION_UNVERIFIED"
+            ),
+            gps_permission_granted=(sample.latitude is not None and sample.longitude is not None),
         )
-        combined = min(1.0, (0.45 * text_score) + (0.35 * geo_score) + (0.20 * cat_overlap))
+        rec = ComplaintRecord(
+            id=sample.id,
+            reference_code=sample.reference_code,
+            description=sample.description,
+            categories=sample.categories,
+            latitude=s_loc.latitude,
+            longitude=s_loc.longitude,
+            location_precision=s_loc.location_precision,
+            created_at=now,
+            is_simulated=False,
+        )
+        sample_records.append(rec)
 
-        if combined >= 0.35 or (dist is not None and dist <= 250.0 and cat_overlap > 0):
+        scored = score_complaint_pair(incoming, rec, config=cfg)
+        if scored.relationship_type in ("duplicate_report", "related_incident"):
             method = (
                 "hybrid"
-                if (dist is not None and text_score > 0.1)
-                else ("geospatial" if dist is not None else "text_similarity")
+                if (scored.distance_meters is not None and scored.description_score > 0.1)
+                else ("geospatial" if scored.distance_meters is not None else "text_similarity")
             )
-            dist_note = f"{int(round(dist))}m away" if dist is not None else "distance unavailable"
             candidates.append(
                 DuplicateCandidate(
                     complaint_id=sample.id,
                     reference_code=sample.reference_code,
-                    similarity_score=round(combined, 3),
-                    distance_meters=round(dist, 1) if dist is not None else None,
+                    similarity_score=scored.similarity_score,
+                    distance_meters=scored.distance_meters,
                     method=method,
-                    explanation=f"Related issue ({dist_note}, text similarity {text_score:.2f}).",
+                    explanation=f"[{scored.relationship_type}] {scored.reason}",
                 )
             )
 
+    # Check if incoming + nearby samples form a metric DBSCAN cluster
+    clusters, _, _ = cluster_complaints_dbscan(
+        [incoming, *sample_records],
+        eps_meters=min(radius_meters, 350.0),
+        min_samples=3,
+        privacy_min_reports=3,
+    )
     candidates.sort(key=lambda c: c.similarity_score, reverse=True)
-    cluster = len(candidates) >= 2
+    cluster_detected = bool(clusters) or len(candidates) >= 2
+
     return CommunityInsightOutput(
         duplicate_candidates=candidates[:5],
-        cluster_detected=cluster,
+        cluster_detected=cluster_detected,
         auto_merged=False,
         insight_summary_en=(
-            f"Found {len(candidates)} similar complaint(s) for officer review. "
-            "No complaints were auto-merged."
+            f"Found {len(candidates)} similar complaint(s) for officer review "
+            f"(metric clusters: {len(clusters)}). No complaints were auto-merged."
         ),
         insight_summary_te=(
-            f"అధికారి సమీక్ష కోసం {len(candidates)} సంబంధిత ఫిర్యాదులు గుర్తించబడ్డాయి. "
-            "ఏ ఫిర్యాదులూ స్వయంచాలకంగా విలీనం చేయబడలేదు."
+            f"అధికారి సమీక్ష కోసం {len(candidates)} సంబంధిత ఫిర్యాదులు గుర్తించబడ్డాయి "
+            f"(క్లస్టర్లు: {len(clusters)}). ఏ ఫిర్యాదులూ స్వయంచాలకంగా విలీనం చేయబడలేదు."
         ),
     )

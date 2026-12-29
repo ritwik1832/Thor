@@ -10,6 +10,7 @@ import {
   ListChecks,
   LogIn,
   LogOut,
+  MapPin,
   Shield,
   Sparkles,
 } from "lucide-react";
@@ -65,6 +66,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/citizen/complaints", label: t.nav.myComplaints, icon: ListChecks },
     { href: "/officer/dashboard", label: t.nav.officerDashboard, icon: LayoutDashboard },
     { href: "/thor/command-center", label: t.nav.commandCenter, icon: Sparkles },
+    { href: "/thor/community-intelligence", label: "Community AI", icon: MapPin },
   ];
 
   return (
