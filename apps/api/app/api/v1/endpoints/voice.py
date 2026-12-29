@@ -60,6 +60,39 @@ async def _send_event(websocket: WebSocket, payload: dict) -> None:
     await websocket.send_text(json.dumps(payload))
 
 
+def _classify_auth_db_error(exc: DatabaseError) -> tuple[str, str, int]:
+    """Map Supabase auth/profile lookup errors to safe WS error code, message, and close code."""
+    if exc.status_code == 401:
+        return ("unauthorized", exc.message, 4401)
+    if exc.status_code == 403:
+        return ("forbidden", exc.message, 4403)
+    if exc.status_code == 404:
+        return (
+            "schema_not_ready",
+            (
+                "Voice authentication profile lookup failed (HTTP 404). "
+                "Verify Supabase migrations (public.profiles table) are applied."
+            ),
+            1011,
+        )
+    if exc.status_code == 429:
+        return (
+            "rate_limited",
+            "Authentication service rate limit reached (HTTP 429). Please retry shortly.",
+            4429,
+        )
+    if exc.status_code == 502:
+        return (
+            "service_unavailable",
+            (
+                "Voice authentication profile lookup failed (HTTP 502 from Supabase PostgREST). "
+                "Verify Supabase migrations (public.profiles table) are applied."
+            ),
+            1011,
+        )
+    return ("service_unavailable", exc.message, 1011)
+
+
 async def _authenticate_ws_token(
     token: str,
     db: SupabaseClient,
@@ -255,15 +288,21 @@ async def voice_stream_proxy(
         try:
             user_id, role = await _authenticate_ws_token(auth_msg.access_token, db)
         except DatabaseError as exc:
+            err_code, err_message, close_code = _classify_auth_db_error(exc)
+            logger.warning(
+                "Voice WS auth/profile lookup failed [http_status=%s code=%s]",
+                exc.status_code,
+                err_code,
+            )
             await _send_event(
                 websocket,
                 {
                     "event": "voice_error",
-                    "code": "unauthorized" if exc.status_code == 401 else "service_unavailable",
-                    "message": exc.message,
+                    "code": err_code,
+                    "message": err_message,
                 },
             )
-            await websocket.close(code=4401 if exc.status_code == 401 else 1011)
+            await websocket.close(code=close_code)
             return
         except (PermissionError, ValueError):
             await _send_event(
@@ -368,6 +407,7 @@ async def voice_stream_proxy(
 
         session_started_at = time.monotonic()
         stop_event = asyncio.Event()
+        client_requested_stop = asyncio.Event()
 
         async def forward_client_to_sarvam() -> None:
             while not stop_event.is_set():
@@ -418,8 +458,8 @@ async def voice_stream_proxy(
                 if evt == "ping":
                     await _send_event(websocket, {"event": "pong"})
                 elif evt == "stop":
+                    client_requested_stop.set()
                     await stt_stream.flush_and_end()
-                    stop_event.set()
                     break
                 elif evt == "audio":
                     try:
@@ -441,10 +481,15 @@ async def voice_stream_proxy(
             while not stop_event.is_set():
                 events = await stt_stream.receive_events()
                 for event in events:
-                    await _send_event(websocket, event)
-                    if event.get("event") == "session_completed":
+                    evt_name = event.get("event")
+                    # We already sent session_started after stt_stream.connect(); avoid
+                    # re-emitting it or the browser initializes AudioWorklet twice.
+                    if evt_name == "session_started":
+                        continue
+                    if evt_name == "session_completed":
                         stop_event.set()
                         return
+                    await _send_event(websocket, event)
 
         client_task = asyncio.create_task(forward_client_to_sarvam())
         provider_task = asyncio.create_task(forward_sarvam_to_client())
@@ -453,9 +498,33 @@ async def voice_stream_proxy(
             {client_task, provider_task},
             return_when=asyncio.FIRST_COMPLETED,
         )
+
+        # After client sends "stop", drain remaining Sarvam final transcripts before closing.
+        if (
+            client_task in done
+            and provider_task in pending
+            and client_requested_stop.is_set()
+            and not stop_event.is_set()
+        ):
+            try:
+                await asyncio.wait_for(provider_task, timeout=5.0)
+            except TimeoutError:
+                provider_task.cancel()
+                await asyncio.gather(provider_task, return_exceptions=True)
+            except Exception as exc:
+                if isinstance(exc, SarvamSttError):
+                    await _send_event(
+                        websocket,
+                        {"event": "voice_error", "code": exc.code, "message": exc.message},
+                    )
+                elif not isinstance(exc, WebSocketDisconnect):
+                    logger.warning("Voice provider drain ended with %s", exc.__class__.__name__)
+            pending = set()
+
         for task in pending:
             task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
         for task in done:
             exc = task.exception()

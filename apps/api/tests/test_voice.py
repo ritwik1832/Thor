@@ -10,9 +10,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.v1.endpoints.voice import get_stt_stream_factory
+from app.api.v1.endpoints.voice import _classify_auth_db_error, get_stt_stream_factory
 from app.core.config import Settings, get_settings
-from app.core.database import SupabaseClient, get_supabase_client
+from app.core.database import DatabaseError, SupabaseClient, get_supabase_client
 from app.main import create_app
 from app.voice.audio_utils import (
     AudioFormatError,
@@ -23,7 +23,12 @@ from app.voice.audio_utils import (
     resample_int16_pcm,
 )
 from app.voice.config import EXPECTED_100MS_CHUNK_BYTES
-from app.voice.sarvam_stt import SarvamSttError, build_sarvam_stt_url, normalize_sarvam_event
+from app.voice.sarvam_stt import (
+    SarvamSttError,
+    SarvamSttStream,
+    build_sarvam_stt_url,
+    normalize_sarvam_event,
+)
 from app.voice.sarvam_tts import SarvamTtsClient, SarvamTtsError, validate_v4_speaker
 from app.voice.websocket_manager import SessionLimitError, VoiceSessionManager
 
@@ -111,6 +116,7 @@ def test_sarvam_url_and_event_normalization() -> None:
     assert "model=saaras%3Av4" in url
     assert "language_code=te-IN" in url
     assert "sample_rate=16000" in url
+    assert "encoding=linear16" in url
 
     partials = normalize_sarvam_event(
         {"event": "transcript.partial", "transcript": "మా ఊరిలో", "language_code": "te-IN"}
@@ -243,7 +249,7 @@ class _FakeSttStream:
         self.sent_chunks += 1
 
     async def flush_and_end(self) -> None:
-        return None
+        self._events.append({"event": "session_completed"})
 
     async def receive_events(self):
         if self._events:
@@ -319,3 +325,134 @@ def test_session_manager_enforces_limits_and_releases() -> None:
     mgr.release(uid)
     mgr.release(uid)
     assert mgr.active_count(uid) == 0
+
+
+def test_sarvam_stt_distinguishes_http_error_codes_and_redacts_key() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from websockets.exceptions import InvalidStatus
+
+    secret = "sk-should-never-leak-123456"
+    cases = [
+        (401, "unauthorized", b'{"error":{"message":"invalid key sk-should-never-leak-123456"}}'),
+        (403, "forbidden", b'{"message":"plan does not allow streaming"}'),
+        (422, "invalid_request", b'{"detail":"bad sample rate sk-should-never-leak-123456"}'),
+        (429, "quota_unavailable", b'{"message":"rate limit exceeded"}'),
+        (500, "provider_server_error", b'{"message":"internal server error"}'),
+    ]
+
+    for status_code, expected_code, body in cases:
+
+        async def _reject(*_args, _status=status_code, _body=body, **_kwargs):
+            response = SimpleNamespace(status_code=_status, body=_body)
+            raise InvalidStatus(response)  # type: ignore[arg-type]
+
+        stream = SarvamSttStream(api_key=secret, connector=_reject)
+        with pytest.raises(SarvamSttError) as exc_info:
+            asyncio.run(stream.connect())
+
+        assert exc_info.value.code == expected_code
+        assert exc_info.value.status_code == status_code
+        assert secret not in exc_info.value.message
+
+
+def test_websocket_reports_missing_profiles_schema_clearly() -> None:
+    # Direct classification check across auth/profile HTTP status codes
+    assert _classify_auth_db_error(DatabaseError("bad token", 401))[0] == "unauthorized"
+    assert _classify_auth_db_error(DatabaseError("denied", 403))[0] == "forbidden"
+    code_404, msg_404, close_404 = _classify_auth_db_error(DatabaseError("not found", 404))
+    assert code_404 == "schema_not_ready"
+    assert "public.profiles" in msg_404
+    assert close_404 == 1011
+    assert _classify_auth_db_error(DatabaseError("too many", 429))[0] == "rate_limited"
+
+    # End-to-end WS test when remote Supabase /rest/v1/profiles returns HTTP 404
+    def missing_profiles_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": CITIZEN_ID, "email": "citizen@test.local"})
+        if request.url.path == "/rest/v1/profiles":
+            return httpx.Response(
+                404,
+                json={"code": "PGRST205", "message": "Could not find the table 'public.profiles'"},
+            )
+        return httpx.Response(404)
+
+    settings = _voice_settings(configured=True)
+    app = create_app(settings)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_supabase_client] = lambda: SupabaseClient(
+        settings, transport=httpx.MockTransport(missing_profiles_handler)
+    )
+    app.dependency_overrides[get_stt_stream_factory] = lambda: lambda **_kw: _FakeSttStream()
+
+    with TestClient(app) as api, api.websocket_connect("/api/v1/voice/stream") as ws:
+        ws.send_text(json.dumps({"event": "authenticate", "access_token": "good-token-12345"}))
+        err = ws.receive_json()
+        assert err["event"] == "voice_error"
+        assert err["code"] == "service_unavailable"
+        assert "public.profiles" in err["message"]
+        assert "502" in err["message"]
+
+
+def test_websocket_drains_final_on_stop_and_dedupes_start() -> None:
+    import asyncio
+
+    class _FlushSttStream(_FakeSttStream):
+        def __init__(self) -> None:
+            super().__init__(events=[{"event": "session_started", "session_id": "srv-1"}])
+            self.flushed = False
+            self._ready = asyncio.Event()
+            self._ready.set()
+
+        async def flush_and_end(self) -> None:
+            self.flushed = True
+            self._events.append(
+                {
+                    "event": "transcript_final",
+                    "text": "మా గ్రామంలో drainage block అయింది.",
+                    "language_code": "te-IN",
+                }
+            )
+            self._events.append({"event": "session_completed"})
+            self._ready.set()
+
+        async def receive_events(self):
+            while not self._events:
+                self._ready.clear()
+                await self._ready.wait()
+            return [self._events.pop(0)]
+
+    settings = _voice_settings(configured=True)
+    app = create_app(settings)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_supabase_client] = lambda: SupabaseClient(
+        settings, transport=httpx.MockTransport(_mock_supabase_handler)
+    )
+    stream = _FlushSttStream()
+    app.dependency_overrides[get_stt_stream_factory] = lambda: lambda **_kw: stream
+
+    with TestClient(app) as api, api.websocket_connect("/api/v1/voice/stream") as ws:
+        ws.send_text(json.dumps({"event": "authenticate", "access_token": "good-token-12345"}))
+        assert ws.receive_json()["event"] == "authenticated"
+        assert ws.receive_json()["event"] == "ready"
+        ws.send_text(json.dumps({"event": "start", "language_code": "te-IN"}))
+        assert ws.receive_json()["event"] == "session_started"
+
+        pcm = base64.b64encode(b"\x00\x00" * 1600).decode()
+        ws.send_text(json.dumps({"event": "audio", "audio": pcm}))
+        ws.send_text(json.dumps({"event": "stop"}))
+
+        drained = []
+        for _ in range(5):
+            msg = ws.receive_json()
+            drained.append(msg)
+            if msg["event"] == "session_completed":
+                break
+
+        events = [m["event"] for m in drained]
+        assert "session_started" not in events
+        assert "transcript_final" in events
+        assert events.count("session_completed") == 1
+        assert stream.flushed is True
+        assert stream.closed is True

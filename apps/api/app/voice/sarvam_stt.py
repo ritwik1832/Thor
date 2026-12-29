@@ -32,10 +32,47 @@ logger = logging.getLogger("prajavoice.voice.stt")
 class SarvamSttError(RuntimeError):
     """Typed provider error mapped to safe citizen-facing error codes."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.status_code = status_code
+
+
+def _safe_provider_detail(response: Any, api_key: str) -> str:
+    """Extract a short, redacted error detail string from a rejected WS response."""
+    raw_body = getattr(response, "body", b"")
+    if not raw_body:
+        return ""
+    if isinstance(raw_body, (bytes, bytearray)):
+        text = raw_body.decode("utf-8", errors="replace")
+    else:
+        text = str(raw_body)
+    text = text.strip()
+    if not text:
+        return ""
+    detail = text
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, dict):
+        err_obj = parsed.get("error")
+        if isinstance(err_obj, dict) and err_obj.get("message"):
+            detail = str(err_obj["message"])
+        elif parsed.get("message"):
+            detail = str(parsed["message"])
+        elif parsed.get("detail"):
+            detail = str(parsed["detail"])
+    if api_key:
+        detail = detail.replace(api_key, "[REDACTED]")
+    return " ".join(detail.split())[:200]
 
 
 def build_sarvam_stt_url(
@@ -61,7 +98,7 @@ def build_sarvam_stt_url(
             "stream_type": stream_type,
             "mode": mode,
             "sample_rate": str(sample_rate),
-            "input_audio_codec": "pcm_s16le",
+            "encoding": "linear16",
         }
     )
     return f"{SARVAM_STT_WS_URL}?{query}"
@@ -171,19 +208,57 @@ class SarvamSttStream:
             )
         except InvalidStatus as exc:
             status_code = getattr(exc.response, "status_code", None)
-            if status_code in (401, 403):
+            safe_detail = _safe_provider_detail(exc.response, self._api_key)
+            logger.warning(
+                "Sarvam STT WebSocket rejected [http_status=%s detail=%s]",
+                status_code,
+                safe_detail or "none",
+            )
+            if status_code == 401:
                 raise SarvamSttError(
-                    "invalid_api_key",
-                    "Voice provider authentication failed. Check SARVAM_API_KEY.",
+                    "unauthorized",
+                    "Voice provider authentication failed (HTTP 401). Check SARVAM_API_KEY.",
+                    status_code=401,
+                ) from exc
+            if status_code == 403:
+                raise SarvamSttError(
+                    "forbidden",
+                    (
+                        "Voice provider denied access (HTTP 403). "
+                        "Verify SARVAM_API_KEY permissions and plan."
+                    ),
+                    status_code=403,
+                ) from exc
+            if status_code == 422:
+                msg = (
+                    "Voice provider rejected stream configuration or audio format (HTTP 422)."
+                )
+                if safe_detail:
+                    msg = f"{msg} Detail: {safe_detail}"
+                raise SarvamSttError(
+                    "invalid_request",
+                    msg,
+                    status_code=422,
                 ) from exc
             if status_code == 429:
                 raise SarvamSttError(
                     "quota_unavailable",
-                    "Voice service quota is temporarily unavailable. Please try again later.",
+                    (
+                        "Voice service quota is temporarily unavailable (HTTP 429). "
+                        "Please try again later."
+                    ),
+                    status_code=429,
+                ) from exc
+            if isinstance(status_code, int) and status_code >= 500:
+                raise SarvamSttError(
+                    "provider_server_error",
+                    f"Voice provider encountered an internal error (HTTP {status_code}).",
+                    status_code=status_code,
                 ) from exc
             raise SarvamSttError(
                 "provider_connection_error",
                 f"Voice provider rejected connection (HTTP {status_code}).",
+                status_code=status_code,
             ) from exc
         except (OSError, TimeoutError, WebSocketException) as exc:
             logger.warning("Sarvam STT WebSocket connect failed: %s", exc.__class__.__name__)
