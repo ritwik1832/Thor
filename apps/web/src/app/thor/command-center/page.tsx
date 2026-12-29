@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { RoleGuard } from "@/components/auth/role-guard";
 import { AppShell } from "@/components/layout/app-shell";
+import { GovConnectPanel } from "@/components/thor/govconnect-panel";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api/endpoints";
@@ -179,6 +180,9 @@ function ThorCommandContent() {
             </ul>
           </Card>
         </div>
+
+        {/* GOVCONNECT 360 Government Integration Dashboard */}
+        <GovConnectPanel />
 
         {/* Honest Integration Gap Table */}
         <Card className="bg-[#101D30]">

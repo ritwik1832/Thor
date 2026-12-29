@@ -55,6 +55,12 @@ export const PLANNED_THOR_AGENTS = [
     id: "monitoring",
     name: "Resolution Monitoring Agent",
     role: "Tracks SLA progress, overdue alerts, and citizen-facing update notifications.",
-    phase: "Phase 4 Planned",
+    phase: "Phase 5 Ready",
+  },
+  {
+    id: "govconnect",
+    name: "Government Integration Agent",
+    role: "Routes consented complaints via GOVCONNECT 360 (Official API, Assisted Portal, or Sandbox).",
+    phase: "Phase 5 Ready",
   },
 ] as const;
