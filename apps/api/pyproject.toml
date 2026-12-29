@@ -1,0 +1,18 @@
+[project]
+name = "prajavoice-360-api"
+version = "0.1.0"
+description = "Backend API for PRAJAVOICE 360 — Voice-First Autonomous Urban-Rural Governance & Community Health Intelligence Platform"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008"]
