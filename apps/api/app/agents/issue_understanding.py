@@ -14,7 +14,7 @@ _CATEGORY_RULES: list[tuple[str, str, tuple[str, ...], SeverityLevel]] = [
     (
         "drainage",
         "Blocked or overflowing drainage",
-        ("drainage", "drain", "డ్రైనేజీ", "మురుగు కాలువ"),
+        ("drainage", "drain", "డ్రైనేజీ", "డ్రైనేజ్", "మురుగు కాలువ"),
         "high",
     ),
     (
@@ -30,7 +30,12 @@ _CATEGORY_RULES: list[tuple[str, str, tuple[str, ...], SeverityLevel]] = [
         ("streetlight", "street light", "lamp", "వీధి దీప", "లైట్"),
         "medium",
     ),
-    ("road_damage", "Road damage or potholes", ("road", "pothole", "రోడ్డు", "గుంత"), "medium"),
+    (
+        "road_damage",
+        "Road damage or potholes",
+        ("road damage", "damaged road", "broken road", "road repair", "pothole", "రోడ్డు పాడ", "గుంత"),
+        "medium",
+    ),
     (
         "drinking_water",
         "Drinking water supply issue",
@@ -40,7 +45,15 @@ _CATEGORY_RULES: list[tuple[str, str, tuple[str, ...], SeverityLevel]] = [
     (
         "stagnant_water",
         "Stagnant water hazard",
-        ("stagnant", "waterlogging", "mosquito", "నిల్వ నీరు", "నిల్వ ఉన్న నీరు", "దోమ"),
+        (
+            "stagnant",
+            "waterlogging",
+            "mosquito",
+            "నిల్వ నీరు",
+            "నిల్వ ఉన్న నీరు",
+            "నీరు నిలిచి",
+            "దోమ",
+        ),
         "high",
     ),
     (

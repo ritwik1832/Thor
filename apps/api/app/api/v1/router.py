@@ -6,6 +6,7 @@ from app.api.v1.endpoints import (
     agents,
     community,
     complaints,
+    demo_control,
     departments,
     govconnect,
     health,
@@ -30,3 +31,4 @@ api_v1_router.include_router(community.router)
 api_v1_router.include_router(vision.router)
 api_v1_router.include_router(monitoring.router)
 api_v1_router.include_router(model_lab.router)
+api_v1_router.include_router(demo_control.router)

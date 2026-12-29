@@ -179,6 +179,14 @@ function ThorCommandContent() {
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               Open THOR Model Lab (Admin) →
             </Link>
+            <br />
+            <Link
+              href="/admin/demo-control"
+              className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[#36C5F0] hover:underline"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Open Demo Control (Admin) →
+            </Link>
           </Card>
 
           <Card className="bg-[#14243A] thor-gold-border">
